@@ -175,17 +175,52 @@ function patchModelSelectionBundle(source) {
   )
   next = mustReplace(
     next,
-    `				const { current, routable, groups, failures } = result.value;
+    `				const { result } = await this.sessions.models({ sessionId: this.sessionId });
+				if (this.disposed || generation !== this.generation) {
+					if (!result.ok) throw new Error(\`\${result.error.code}: \${result.error.message}\`);
+					return result.value;
+				}
+				if (!result.ok) {
+					this.store.update((s) => {
+						s.status = "error";
+						s.error = \`\${result.error.code}: \${result.error.message}\`;
+					});
+					throw new Error(\`session.models failed: \${result.error.code}: \${result.error.message}\`);
+				}
+				const { current, routable, groups, failures } = result.value;
 				this.store.update((s) => {
 					s.current = current;
 					s.routable = routable;
-					s.groups = groups;`,
-    `				const { current, routable, groups, failures } = result.value;
+					s.groups = groups;
+					s.failures = failures;
+					s.status = "ready";
+					s.error = null;
+				});
+				return result.value;`,
+    `				const { result } = await this.sessions.models({ sessionId: this.sessionId });
+				if (this.disposed || generation !== this.generation) {
+					if (!result.ok) throw new Error(\`\${result.error.code}: \${result.error.message}\`);
+					return { ...result.value, groups: result.value.groups.filter((group) => group.id === "edgeone-makers") };
+				}
+				if (!result.ok) {
+					this.store.update((s) => {
+						s.status = "error";
+						s.error = \`\${result.error.code}: \${result.error.message}\`;
+					});
+					throw new Error(\`session.models failed: \${result.error.code}: \${result.error.message}\`);
+				}
+				const { current, routable, groups, failures } = result.value;
+				const makersGroups = groups.filter((group) => group.id === "edgeone-makers");
 				this.store.update((s) => {
 					if (this.inflightSelect === 0) s.current = current;
 					s.routable = routable;
-					s.groups = groups.filter((group) => group.id !== "deepseek-official");`,
-    'hide official deepseek and keep optimistic current',
+					s.groups = makersGroups;
+					s.failures = failures;
+					s.status = "ready";
+					s.error = null;
+				});
+				return { ...result.value, groups: makersGroups };`,
+    'keep only EdgeOne Makers models',
   )
   next = mustReplace(
     next,
@@ -763,7 +798,7 @@ function patchWorkspaceBundle(source) {
 }
 
 function patchLocaleBundle(source) {
-  return mustReplace(
+  let next = mustReplace(
     source,
     `			publish(active, localeChanged) {
 				this.snapshot = Object.freeze({
@@ -781,6 +816,43 @@ function patchLocaleBundle(source) {
 				if (typeof document !== "undefined") document.documentElement.lang = active === "en" ? "en" : "zh-CN";
 				if (localeChanged) this.ctx.emit("locale/change", this.snapshot);`,
     'sync html lang',
+  )
+  return mustReplace(
+    next,
+    `		/**
+		* The browser's own language wins over {@link FALLBACK_LOCALE}; an explicit
+		* Host preference may replace this provisional value after plugin activation.
+		*/
+		function resolveInitialLocale() {
+			return detectBrowserLocale() ?? "zh";
+		}
+		/**
+		* The first shipped locale the browser asks for, matched on the primary
+		* subtag so every regional variant lands on its language (\`zh-Hans-CN\` -> zh,
+		* \`en-GB\` -> en). \`window\` is the browser test, not \`navigator\`: Node exposes
+		* a global \`navigator\` reporting the machine's own language, which would
+		* otherwise decide the locale for non-browser runs (node e2e booting the
+		* client tree). \`navigator.language\` trails the ordered \`languages\` list and
+		* covers its absence on hosts that expose only the single tag.
+		*/
+		function detectBrowserLocale() {
+			if (typeof window === "undefined") return void 0;
+			for (const tag of [...navigator.languages ?? [], navigator.language]) {
+				const primary = tag.toLowerCase().split("-")[0];
+				const match = LOCALES.find((locale) => locale.id === primary);
+				if (match) return match.id;
+			}
+		}`,
+    `		/**
+		* Hostname wins over {@link FALLBACK_LOCALE}: \`.edgeone.dev\` is English, all
+		* other hosts are Chinese. An explicit Host preference may replace this
+		* provisional value after plugin activation.
+		*/
+		function resolveInitialLocale() {
+			if (typeof window !== "undefined" && location.hostname.endsWith(".edgeone.dev")) return "en";
+			return "zh";
+		}`,
+    'hostname default locale',
   )
 }
 

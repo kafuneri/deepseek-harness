@@ -1145,28 +1145,13 @@ window.__ModuleLoader__.load({
 			}
 		};
 		/**
-		* The browser's own language wins over {@link FALLBACK_LOCALE}; an explicit
-		* Host preference may replace this provisional value after plugin activation.
+		* Hostname wins over {@link FALLBACK_LOCALE}: `.edgeone.dev` is English, all
+		* other hosts are Chinese. An explicit Host preference may replace this
+		* provisional value after plugin activation.
 		*/
 		function resolveInitialLocale() {
-			return detectBrowserLocale() ?? "zh";
-		}
-		/**
-		* The first shipped locale the browser asks for, matched on the primary
-		* subtag so every regional variant lands on its language (`zh-Hans-CN` -> zh,
-		* `en-GB` -> en). `window` is the browser test, not `navigator`: Node exposes
-		* a global `navigator` reporting the machine's own language, which would
-		* otherwise decide the locale for non-browser runs (node e2e booting the
-		* client tree). `navigator.language` trails the ordered `languages` list and
-		* covers its absence on hosts that expose only the single tag.
-		*/
-		function detectBrowserLocale() {
-			if (typeof window === "undefined") return void 0;
-			for (const tag of [...navigator.languages ?? [], navigator.language]) {
-				const primary = tag.toLowerCase().split("-")[0];
-				const match = LOCALES.find((locale) => locale.id === primary);
-				if (match) return match.id;
-			}
+			if (typeof window !== "undefined" && location.hostname.endsWith(".edgeone.dev")) return "en";
+			return "zh";
 		}
 		/** Required services: slot registration plus the settings transport. */
 		const inject = [

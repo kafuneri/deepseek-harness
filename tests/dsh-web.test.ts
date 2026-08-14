@@ -75,6 +75,18 @@ test('charset is declared in the first 1024 bytes before overlay copy', async ()
   assert.ok(charset.index < html.indexOf('GitHub 源码'))
 })
 
+test('locale defaults from hostname instead of the browser language', async () => {
+  const source = await readFile(
+    new URL('../public/plugins/@deepseek-ai/dsh-client-locale/client.js', import.meta.url),
+    'utf8',
+  )
+  assert.match(
+    source,
+    /function resolveInitialLocale\(\) \{\n\t\t\tif \(typeof window !== "undefined" && location\.hostname\.endsWith\("\.edgeone\.dev"\)\) return "en";\n\t\t\treturn "zh";/,
+  )
+  assert.doesNotMatch(source, /detectBrowserLocale/)
+})
+
 test('page chrome keeps GitHub, deploy, and a contact dialog', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8')
   assert.match(html, /dsh-makers-actions/)
@@ -143,7 +155,9 @@ test('settings and model welcome preferences persist through Host even off loopb
   assert.match(models, /makersProvided: "模型由 EdgeOne Makers 提供。"/)
   assert.match(models, /https:\/\/pages\.edgeone\.ai\/document\/models/)
   assert.match(models, /https:\/\/cloud\.tencent\.com\/document\/product\/1552\/132748/)
-  assert.match(selection, /group\.id !== "deepseek-official"/)
+  assert.match(selection, /group\.id === "edgeone-makers"/)
+  assert.match(selection, /return \{ \.\.\.result\.value, groups: makersGroups \}/)
+  assert.doesNotMatch(selection, /group\.id !== "deepseek-official"/)
   assert.match(selection, /inflightSelect/)
   assert.match(selection, /const optimistic =/)
   assert.match(selection, /if \(state.groups.length === 0\) reload\(\)/)
