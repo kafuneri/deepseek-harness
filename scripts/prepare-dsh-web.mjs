@@ -615,8 +615,65 @@ function patchAgentPresetBundle(source) {
   return next
 }
 
+function patchPermissionPresetsBundle(source) {
+  let next = mustReplace(
+    source,
+    '			"description": "选择新会话的默认权限模式",',
+    '			"description": "选择新会话在 EdgeOne Makers 沙箱中的默认权限：只读、读写文件，或包含命令与预览的 Full access",',
+    'settings permission zh description',
+  )
+  next = mustReplace(
+    next,
+    '			"description": "Choose the default permission mode for new sessions",',
+    '			"description": "Choose the default Makers sandbox permission for new sessions: read-only, file write, or Full access with commands and preview",',
+    'settings permission en description',
+  )
+  next = mustReplace(
+    next,
+    '			"confirm.description": "启用 Full access 后，新会话将减少确认步骤，并且可以直接执行更多操作，包括敏感操作、文件修改或外部命令。仅建议在你信任后续任务时使用。",',
+    '			"confirm.description": "启用 Full access 后，新会话可以在 EdgeOne Makers 沙箱中直接运行命令并发布预览，且不再弹出确认。仍然无法访问你的本机。仅建议在你信任后续任务时使用。",',
+    'settings full access zh confirm',
+  )
+  next = mustReplace(
+    next,
+    '			"confirm.description": "Full access lets new sessions reduce confirmation steps and perform more actions directly, including sensitive operations, file changes, or external commands. Only use it when you trust subsequent tasks.",',
+    '			"confirm.description": "Full access lets new sessions run commands and publish previews in the EdgeOne Makers sandbox without extra confirmation. The local machine is still never accessible. Only use it when you trust subsequent tasks.",',
+    'settings full access en confirm',
+  )
+  next = mustReplace(
+    next,
+    '			"confirm.description": "启用 Full access 后，agent 将减少确认步骤，并且可以直接执行更多操作，包括敏感操作、文件修改或外部命令。仅建议在你信任当前任务时使用。",',
+    '			"confirm.description": "启用 Full access 后，agent 可以在 EdgeOne Makers 沙箱中直接运行命令并发布预览，且不再弹出确认。仍然无法访问你的本机。仅建议在你信任当前任务时使用。",',
+    'session full access zh confirm',
+  )
+  return mustReplace(
+    next,
+    '			"confirm.description": "Full access reduces confirmation steps and lets the agent perform more actions directly, including sensitive operations, file changes, or external commands. Only use it when you trust the current task.",',
+    '			"confirm.description": "Full access lets the agent run commands and publish previews in the EdgeOne Makers sandbox without extra confirmation. The local machine is still never accessible. Only use it when you trust the current task.",',
+    'session full access en confirm',
+  )
+}
+
 function patchConversationBundle(source) {
   let next = source
+  next = mustReplace(
+    next,
+    '			"access.confirm.description": "启用 Full access 后，agent 将减少确认步骤，并且可以直接执行更多操作，包括敏感操作、文件修改或外部命令。仅建议在你信任当前任务时使用。",',
+    '			"access.confirm.description": "启用 Full access 后，agent 可以在 EdgeOne Makers 沙箱中直接运行命令并发布预览，且不再弹出确认。仍然无法访问你的本机。仅建议在你信任当前任务时使用。",\n			"access.read-only.detail": "只能查看 EdgeOne Makers 沙箱：列出和读取文件。写入、运行命令或发布预览时会询问你确认。",\n			"access.workspace-write.detail": "可在 EdgeOne Makers 沙箱中读写文件。运行命令和发布预览时会询问你确认。",\n			"access.danger-full-access.detail": "开放全部 Makers 沙箱能力：文件、命令和预览，不再弹出确认。仍然无法访问本机。",',
+    'conversation zh permission copy',
+  )
+  next = mustReplace(
+    next,
+    '			"access.confirm.description": "Full access reduces confirmation steps and lets the agent perform more actions directly, including sensitive operations, file changes, or external commands. Only use it when you trust the current task.",',
+    '			"access.confirm.description": "Full access lets the agent run commands and publish previews in the EdgeOne Makers sandbox without extra confirmation. The local machine is still never accessible. Only use it when you trust the current task.",\n			"access.read-only.detail": "Inspect the EdgeOne Makers sandbox: list and read files. Writes, commands, and preview will ask you to confirm.",\n			"access.workspace-write.detail": "Read and write files in the EdgeOne Makers sandbox. Commands and preview will ask you to confirm.",\n			"access.danger-full-access.detail": "Full Makers sandbox access: files, commands, and preview, without extra confirmation. The local machine is still never accessible.",',
+    'conversation en permission copy',
+  )
+  next = mustReplace(
+    next,
+    '					title: current?.description,',
+    '					title: ["read-only", "workspace-write", "danger-full-access"].includes(currentValue) ? t(`access.${currentValue}.detail`) : current?.description,',
+    'permission option makers tooltip',
+  )
   next = mustReplace(
     next,
     '			"hero.chooseWorkspace": "选择工作区",',
@@ -897,6 +954,7 @@ async function clientPackages() {
     try { source = await readFile(join(packageDir, 'lib', 'client.js'), 'utf8') } catch { continue }
     if (manifest.name === '@deepseek-ai/dsh-client-connection') source = patchConnectionBundle(source)
     if (manifest.name === '@deepseek-ai/dsh-client-ui-agent-preset') source = patchAgentPresetBundle(source)
+    if (manifest.name === '@deepseek-ai/dsh-client-ui-permission-presets') source = patchPermissionPresetsBundle(source)
     if (manifest.name === '@deepseek-ai/dsh-client-ui-conversation') source = patchConversationBundle(source)
     if (manifest.name === '@deepseek-ai/dsh-client-ui-workspace') source = patchWorkspaceBundle(source)
     if (manifest.name === '@deepseek-ai/dsh-client-ui-settings') source = patchSettingsBundle(source)
@@ -922,23 +980,30 @@ async function clientPackages() {
 const makersActionsHead = [
   '<!-- dsh-makers-actions -->',
   '<style>',
-  '[class*="_centerCol"]{position:relative}',
+  '[class*="_centerCol"]{position:relative;container:dsh-center / inline-size}',
   '[class*="_titleRow"]{position:relative}',
-  '#dsh-makers-actions{position:absolute;top:8px;right:16px;z-index:40;display:flex;align-items:center;gap:2px;margin:0;padding:0;border:none;background:transparent;font-family:inherit;pointer-events:auto}',
-  '#dsh-makers-actions[data-docked=true]{position:static;top:auto;right:auto;z-index:1}',
+  '[class*="_composerHero"]{z-index:5}',
+  '#dsh-makers-chrome{position:absolute;top:0;right:0;left:0;z-index:0;display:flex;align-items:center;justify-content:flex-end;box-sizing:border-box;height:50px;padding:8px 16px;pointer-events:none}',
+  '#dsh-makers-chrome>*{pointer-events:auto}',
+  '#dsh-makers-actions{position:relative;z-index:0;display:flex;align-items:center;gap:2px;margin:0;padding:0;border:none;background:transparent;font-family:inherit;flex:none}',
+  '#dsh-makers-actions[data-docked=true]{position:static}',
   '#dsh-makers-actions a{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;border:none;border-radius:9px;color:#57606a;background:transparent;text-decoration:none;font:inherit;font-size:14px;font-weight:500;line-height:20px;white-space:nowrap;cursor:pointer;transition:background .16s,color .16s}',
   '#dsh-makers-actions a:hover{background:#f2f4f7;color:#1f2328}',
   '#dsh-makers-actions a:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#3964fe);outline-offset:1px}',
   '#dsh-makers-actions svg{flex:none}',
-  '#dsh-makers-powered{position:absolute;top:10px;left:50%;z-index:40;display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 8px;border:none;border-radius:8px;background:transparent;color:#8b949e;font:inherit;font-size:12.5px;line-height:18px;white-space:nowrap;transform:translateX(-50%);pointer-events:auto}',
+  '#dsh-makers-powered{position:absolute;top:10px;left:50%;z-index:0;display:inline-flex;align-items:center;gap:8px;height:28px;max-width:calc(100% - 2 * var(--dsh-makers-actions-width, 0px));padding:0 8px;border:none;border-radius:8px;background:transparent;color:#8b949e;font:inherit;font-size:12.5px;line-height:18px;white-space:nowrap;box-sizing:border-box;overflow:hidden;transform:translateX(-50%);pointer-events:auto}',
   '#dsh-makers-powered b{color:#5b6470;font-weight:600}',
-  '#dsh-makers-powered[data-docked=true]{top:50%;z-index:2;transform:translate(-50%,-50%)}',
+  '#dsh-makers-powered[data-docked=true]{top:50%;transform:translate(-50%,-50%)}',
   '.dsh-makers-powered-divider{width:1px;height:12px;flex:none;background:#e8eaed}',
   '.dsh-makers-powered-more{display:inline-flex;align-items:center;gap:3px;flex:none;height:22px;padding:0 6px;border:none;border-radius:6px;background:transparent;color:#3b63f6;font:inherit;font-size:12.5px;font-weight:600;line-height:18px;white-space:nowrap;cursor:pointer;transition:background .16s}',
   '.dsh-makers-powered-more svg{flex:none;transition:transform .16s}',
   '.dsh-makers-powered-more:hover{background:rgba(59,99,246,.1)}',
   '.dsh-makers-powered-more:hover svg{transform:translateX(2px)}',
   '.dsh-makers-powered-more:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#3964fe);outline-offset:1px}',
+  '#dsh-makers-powered[data-compact=true] .dsh-makers-powered-label,#dsh-makers-powered[data-compact=true] .dsh-makers-powered-divider,#dsh-makers-actions[data-compact=true] .dsh-makers-action-label{display:none}',
+  '#dsh-makers-actions[data-compact=true] a{padding:0 8px}',
+  '#dsh-makers-powered[data-compact=true]{padding:0 6px;gap:0}',
+  '#dsh-makers-powered[data-hidden=true]{visibility:hidden;pointer-events:none}',
   '#dsh-makers-contact{position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;padding:20px}',
   '#dsh-makers-contact[hidden]{display:none!important}',
   '#dsh-makers-contact .dsh-makers-contact-overlay{position:absolute;inset:0;background:rgba(15,17,23,.42);backdrop-filter:blur(2px)}',
@@ -954,7 +1019,8 @@ const makersActionsHead = [
   '#dsh-makers-contact .dsh-makers-contact-later:hover{border-color:#6b7280;background:#f7f8fa}',
   '#dsh-makers-contact .dsh-makers-contact-go{border:none;background:#3b5cff;color:#fff;font-weight:600}',
   '#dsh-makers-contact .dsh-makers-contact-go:hover{background:#2f4fe6}',
-  '@media (max-width:720px){#dsh-makers-actions{top:8px;right:8px}#dsh-makers-actions .dsh-makers-action-label,#dsh-makers-powered .dsh-makers-powered-label,#dsh-makers-powered .dsh-makers-powered-divider{display:none}#dsh-makers-actions a{padding:0 8px}#dsh-makers-powered{padding:0 6px}}',
+  '@container dsh-center (max-width:880px){#dsh-makers-actions .dsh-makers-action-label,#dsh-makers-powered .dsh-makers-powered-label,#dsh-makers-powered .dsh-makers-powered-divider{display:none}#dsh-makers-actions a{padding:0 8px}#dsh-makers-powered{padding:0 6px;gap:0}}',
+  '@container dsh-center (max-width:360px){#dsh-makers-powered{visibility:hidden;pointer-events:none}}',
   '</style><script>',
   '(() => {',
   '  const intl = location.hostname.endsWith(".edgeone.dev");',
@@ -997,6 +1063,8 @@ const makersActionsHead = [
   '    powered.dataset.docked = "false";',
   '    powered.innerHTML = \'<span class="dsh-makers-powered-label"></span><span class="dsh-makers-powered-divider" aria-hidden="true"></span><button type="button" class="dsh-makers-powered-more"><span class="dsh-makers-powered-more-label"></span>\' + moreIcon + "</button>";',
   '    const more = powered.querySelector(".dsh-makers-powered-more");',
+  '    const chrome = document.createElement("div");',
+  '    chrome.id = "dsh-makers-chrome";',
   '    const dialog = document.createElement("div");',
   '    dialog.id = "dsh-makers-contact";',
   '    dialog.hidden = true;',
@@ -1011,6 +1079,46 @@ const makersActionsHead = [
   '      return style.display !== "none" && style.visibility !== "hidden";',
   '    };',
   '    let adopting = false;',
+  '    let laying = false;',
+  '    let layoutRaf = 0;',
+  '    const overlap = (a, b, gap) => a.left < b.right + gap && a.right + gap > b.left && a.top < b.bottom && a.bottom > b.top;',
+  '    const layout = () => {',
+  '      if (laying || !nav.isConnected || !powered.isConnected) return;',
+  '      laying = true;',
+  '      try {',
+  '        document.documentElement.style.setProperty("--dsh-makers-actions-width", Math.ceil(nav.getBoundingClientRect().width) + 12 + "px");',
+  '        const hit = () => {',
+  '          const a = nav.getBoundingClientRect();',
+  '          const b = powered.getBoundingClientRect();',
+  '          if (!a.width || !b.width) return false;',
+  '          if (overlap(a, b, 8)) return true;',
+  '          if (powered.dataset.docked !== "true") return false;',
+  '          const cluster = titleRow()?.querySelector("[class*=\\"_titleCluster\\"]");',
+  '          return !!(cluster && overlap(cluster.getBoundingClientRect(), b, 8));',
+  '        };',
+  '        const apply = (level) => {',
+  '          powered.dataset.compact = level >= 1 ? "true" : "false";',
+  '          nav.dataset.compact = level >= 2 ? "true" : "false";',
+  '          powered.dataset.hidden = level >= 3 ? "true" : "false";',
+  '        };',
+  '        const current = powered.dataset.hidden === "true" ? 3 : nav.dataset.compact === "true" ? 2 : powered.dataset.compact === "true" ? 1 : 0;',
+  '        if (hit()) {',
+  '          if (current < 3) apply(current + 1);',
+  '        } else if (current > 0) {',
+  '          apply(current - 1);',
+  '          if (hit()) apply(current);',
+  '        }',
+  '      } finally {',
+  '        laying = false;',
+  '      }',
+  '    };',
+  '    const scheduleLayout = () => {',
+  '      if (layoutRaf) return;',
+  '      layoutRaf = requestAnimationFrame(() => {',
+  '        layoutRaf = 0;',
+  '        layout();',
+  '      });',
+  '    };',
   '    const adopt = () => {',
   '      if (adopting) return;',
   '      adopting = true;',
@@ -1021,21 +1129,30 @@ const makersActionsHead = [
   '        const header = headerOf(row);',
   '        const utilities = header?.querySelector("[class*=\\"_headerUtilities\\"]");',
   '        if (headerVisible(header) && utilities) {',
-          '          if (nav.parentElement !== utilities) utilities.append(nav);',
+  '          if (nav.parentElement !== utilities) utilities.append(nav);',
   '          if (powered.parentElement !== row) row.append(powered);',
+  '          chrome.remove();',
   '          nav.dataset.docked = "true";',
   '          powered.dataset.docked = "true";',
-  '          document.documentElement.style.removeProperty("--dsh-makers-actions-offset");',
   '        } else {',
-  '          if (nav.parentElement !== host) host.append(nav);',
-  '          if (powered.parentElement !== host) host.append(powered);',
+  '          if (chrome.parentElement !== host) host.append(chrome);',
+  '          if (powered.parentElement !== chrome) chrome.append(powered);',
+  '          if (nav.parentElement !== chrome) chrome.append(nav);',
   '          nav.dataset.docked = "false";',
   '          powered.dataset.docked = "false";',
   '        }',
+  '        if (ro) {',
+  '          ro.observe(nav);',
+  '          ro.observe(powered);',
+  '          ro.observe(host);',
+  '          if (row) ro.observe(row);',
+  '        }',
+  '        scheduleLayout();',
   '      } finally {',
   '        adopting = false;',
   '      }',
   '    };',
+  '    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleLayout);',
   '    const applyCopy = () => {',
   '      const locale = localeOf();',
   '      const t = copy[locale];',
@@ -1075,6 +1192,7 @@ const makersActionsHead = [
   '    adopt();',
   '    const observer = new MutationObserver(adopt);',
   '    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });',
+  '    window.addEventListener("resize", scheduleLayout);',
   '  };',
   '  if (document.body) mount();',
   '  else document.addEventListener("DOMContentLoaded", mount);',

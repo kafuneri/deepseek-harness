@@ -41,6 +41,26 @@ test('built-in agent presets are locked in the prepared Web UI', async () => {
   assert.doesNotMatch(source, /conversation\.session\.header\.actions/)
 })
 
+test('permission modes keep the composer picker and use Makers sandbox copy', async () => {
+  const conversation = await readFile(
+    new URL('../public/plugins/@deepseek-ai/dsh-client-ui-conversation/client.js', import.meta.url),
+    'utf8',
+  )
+  const permission = await readFile(
+    new URL('../public/plugins/@deepseek-ai/dsh-client-ui-permission-presets/client.js', import.meta.url),
+    'utf8',
+  )
+  assert.match(conversation, /function PermissionSelect\(\{ value, locked, command, t \}\)/)
+  assert.match(conversation, /command\(`\/permission \$\{id\}`\)/)
+  assert.match(conversation, /"access.read-only.detail": "Inspect the EdgeOne Makers sandbox: list and read files. Writes, commands, and preview will ask you to confirm/)
+  assert.match(conversation, /"access.read-only.detail": "只能查看 EdgeOne Makers 沙箱：列出和读取文件。写入、运行命令或发布预览时会询问你确认/)
+  assert.match(conversation, /"access.workspace-write.detail": "Read and write files in the EdgeOne Makers sandbox. Commands and preview will ask you to confirm/)
+  assert.match(conversation, /access\.\$\{currentValue\}\.detail/)
+  assert.match(permission, /slots\.inject\("settings\.general\.item"/)
+  assert.match(permission, /available: \(session\) => selectOf\(sessionFor\(session\)\) !== void 0/)
+  assert.match(permission, /EdgeOne Makers 沙箱/)
+})
+
 test('workspace UI shows a single cloud workspace without switching', async () => {
   const conversation = await readFile(
     new URL('../public/plugins/@deepseek-ai/dsh-client-ui-conversation/client.js', import.meta.url),
@@ -93,6 +113,16 @@ test('page chrome keeps GitHub, deploy, and a contact dialog', async () => {
   assert.match(html, /dsh-makers-powered/)
   assert.match(html, /dsh-makers-powered-more/)
   assert.match(html, /dsh-makers-powered-divider/)
+  assert.match(html, /dsh-makers-chrome/)
+  assert.match(html, /container:dsh-center \/ inline-size/)
+  assert.match(html, /--dsh-makers-actions-width/)
+  assert.match(html, /data-compact/)
+  assert.match(html, /data-hidden/)
+  assert.match(html, /@container dsh-center \(max-width:880px\)/)
+  assert.match(html, /\[class\*="_composerHero"\]\{z-index:5\}/)
+  assert.doesNotMatch(html, /#dsh-makers-actions\{[^}]*z-index:40/)
+  assert.doesNotMatch(html, /#dsh-makers-powered\{[^}]*z-index:40/)
+  assert.doesNotMatch(html, /@media \(max-width:720px\)/)
   assert.match(html, /more: "了解更多"/)
   assert.match(html, /more: "Learn more"/)
   assert.match(html, /powered-more:hover svg\{transform:translateX\(2px\)\}/)

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { startLocalGatewayProxy, type LocalGatewayProxy } from './_gateway-proxy.ts'
+import { makersMcpPermissionSource } from './_makers-mcp-permission.mjs'
 import { startLocalMcpBridge, type LocalMcpBridge } from './_mcp-bridge.ts'
 
 const require = createRequire(import.meta.url)
@@ -190,12 +191,16 @@ function makersDefaultModelSection(defaultModel: string): string {
   ].join('\n')
 }
 
-function settingsProviderOf(yaml: string, namespace: string): string | undefined {
+function settingsFieldOf(yaml: string, namespace: string, key: string): string | undefined {
   const block = yaml.match(new RegExp(`^${namespace}:\\n((?:[ \\t]+.*\\n)*)`, 'm'))?.[1] ?? ''
-  const value = block.match(/^[ \t]+provider:\s*(.*)$/m)?.[1]?.trim()
+  const value = block.match(new RegExp(`^[ \\t]+${key}:\\s*(.*)$`, 'm'))?.[1]?.trim()
   if (!value) return undefined
   const quoted = value.match(/^(['"])(.*)\1$/)
   return quoted ? quoted[2] : value
+}
+
+function settingsProviderOf(yaml: string, namespace: string): string | undefined {
+  return settingsFieldOf(yaml, namespace, 'provider')
 }
 
 /** Seed or migrate the Host default to the Makers catalog unless the user already picked a Makers model. */
@@ -259,12 +264,19 @@ async function writeProfilePatch(
     'order: 1',
     '',
   ].join('\n'))
+  await writeFile(
+    join(presetRoot, 'makers-mcp-permission.mjs'),
+    makersMcpPermissionSource(),
+  )
   await writeFile(join(presetRoot, 'agent.cordis.yml'), [
     '- id: persona',
     "  name: '@deepseek-ai/dsh-persona'",
     '  config:',
     '    text: >-',
-    '      You are a coding agent running on EdgeOne Makers. Use the mcp__edgeone__ tools for all file, command, browser, code execution, and preview work. Never use local host filesystem or shell tools. Inspect the Makers workspace before editing, verify changes, and publish a preview when the project supports one.',
+    '      You are a coding agent running on EdgeOne Makers. Use the mcp__edgeone__ tools for all file, command, and preview work. Never use local host filesystem or shell tools. Every Makers tool stays available. Permission modes only decide whether a call runs immediately or asks the user: Read Only auto-allows list and read; Workspace Write also auto-allows writes; Full access auto-allows commands and preview. If a tool needs a wider mode, call it normally — the user will be asked to approve. Inspect the workspace before editing, verify changes, and publish a preview when the project supports one.',
+    '',
+    '- id: makers-mcp-permission',
+    '  name: ./makers-mcp-permission.mjs',
     '',
     '- id: tool-todo',
     "  name: '@deepseek-ai/dsh-tool-todo'",
@@ -277,6 +289,26 @@ async function writeProfilePatch(
     '  config:',
     '    default: makers',
     '    includeUserRoot: true',
+    '',
+    '- id: permission',
+    '  config:',
+    '    defaultPreset: workspace-write',
+    '    presets:',
+    '      read-only:',
+    '        sandbox: read-only',
+    '        approval: ask',
+    '        name: read-only',
+        '        description: Inspect the EdgeOne Makers sandbox. Writes, commands, and preview ask for confirmation.',
+        '      workspace-write:',
+        '        sandbox: workspace-write',
+        '        approval: ask',
+        '        name: workspace-write',
+        '        description: Read and write files in the EdgeOne Makers sandbox. Commands and preview ask for confirmation.',
+    '      danger-full-access:',
+    '        sandbox: danger-full-access',
+    '        approval: never',
+    '        name: danger-full-access',
+    '        description: Full Makers sandbox access including commands and preview. The local machine is never accessible.',
     '',
     '- id: agent-default-model',
     '  config:',

@@ -12,12 +12,24 @@ import {
   writeWorkspaceFile,
 } from './_workspace.ts'
 
+export {
+  ALL_MAKERS_TOOLS,
+  DEFAULT_MAKERS_PERMISSION,
+  isMakersPermissionMode,
+  makersAskReason,
+  makersAutoAllowTools,
+  makersToolAllowed,
+  makersToolGate,
+} from './_makers-mcp-permission.mjs'
+
 export interface LocalMcpBridge {
   url: string
   requestCount(): number
   requestLog(): unknown[]
   close(): Promise<void>
 }
+
+export type MakersPermissionMode = 'read-only' | 'workspace-write' | 'danger-full-access'
 
 function toolName(tool: unknown): string {
   if (!tool || typeof tool !== 'object') return 'unknown'
@@ -30,13 +42,21 @@ function toolName(tool: unknown): string {
   return 'unknown'
 }
 
-function createMcpServer(context: any, conversationId: string): McpServer {
+async function createMcpServer(context: any, conversationId: string): Promise<McpServer> {
   const server = new McpServer(
     { name: 'edgeone-makers-bridge', version: '0.1.0' },
     { capabilities: { tools: {} } },
   )
 
-  server.registerTool('makers_context_probe', {
+  const register = (
+    name: string,
+    def: { description: string; inputSchema?: Record<string, unknown> },
+    handler: (args: any) => Promise<{ content: Array<{ type: 'text'; text: string }>; isError?: boolean }>,
+  ) => {
+    server.registerTool(name, def as any, handler)
+  }
+
+  register('makers_context_probe', {
     description: 'Report which EdgeOne Makers capabilities were injected into this run.',
     inputSchema: {},
   }, async () => {
@@ -58,7 +78,7 @@ function createMcpServer(context: any, conversationId: string): McpServer {
     }
   })
 
-  server.registerTool('sandbox_probe', {
+  register('sandbox_probe', {
     description: 'Execute a deterministic command in the EdgeOne Makers sandbox and return the result.',
     inputSchema: {},
   }, async () => {
@@ -80,7 +100,7 @@ function createMcpServer(context: any, conversationId: string): McpServer {
     }
   })
 
-  server.registerTool('sandbox_wait', {
+  register('sandbox_wait', {
     description: 'Wait in the EdgeOne Makers sandbox. Used only to validate cancellation.',
     inputSchema: { seconds: z.number().int().min(1).max(30) },
   }, async ({ seconds }) => {
@@ -94,14 +114,14 @@ function createMcpServer(context: any, conversationId: string): McpServer {
     }
   })
 
-  server.registerTool('workspace_list_files', {
+  register('workspace_list_files', {
     description: 'List the current coding workspace. Paths are relative to the workspace root.',
     inputSchema: {},
   }, async () => ({
     content: [{ type: 'text', text: JSON.stringify({ root: workspaceRoot(conversationId), items: await listWorkspace(context, conversationId) }) }],
   }))
 
-  server.registerTool('workspace_read_file', {
+  register('workspace_read_file', {
     description: 'Read one UTF-8 source file from the coding workspace using a relative path.',
     inputSchema: { path: z.string().min(1) },
   }, async ({ path }) => {
@@ -112,8 +132,8 @@ function createMcpServer(context: any, conversationId: string): McpServer {
     }
   })
 
-  server.registerTool('workspace_write_file', {
-    description: 'Create or replace one complete UTF-8 source file in the coding workspace. Use one call per file.',
+  register('workspace_write_file', {
+    description: 'Create or replace one complete UTF-8 source file in the coding workspace. Use one call per file. Read Only mode asks the user before this runs.',
     inputSchema: { path: z.string().min(1), content: z.string() },
   }, async ({ path, content }) => {
     try {
@@ -123,8 +143,8 @@ function createMcpServer(context: any, conversationId: string): McpServer {
     }
   })
 
-  server.registerTool('workspace_run_command', {
-    description: 'Run a shell command in the coding workspace. Use this for dependency installation, builds, tests, and diagnostics.',
+  register('workspace_run_command', {
+    description: 'Run a shell command in the coding workspace. Use this for dependency installation, builds, tests, and diagnostics. Below Full access, the user is asked to confirm.',
     inputSchema: {
       command: z.string().min(1),
       timeout: z.number().int().min(1).max(300).optional(),
@@ -138,8 +158,8 @@ function createMcpServer(context: any, conversationId: string): McpServer {
     }
   })
 
-  server.registerTool('publish_preview', {
-    description: 'Start the generated project and publish its preview. Call this after implementation and verification.',
+  register('publish_preview', {
+    description: 'Start the generated project and publish its preview. Call this after implementation and verification. Below Full access, the user is asked to confirm.',
     inputSchema: {},
   }, async () => {
     try {
@@ -163,7 +183,7 @@ async function handleMcpRequest(
     response.writeHead(404).end('not found')
     return
   }
-  const server = createMcpServer(context, conversationId)
+  const server = await createMcpServer(context, conversationId)
   const transport = new StreamableHTTPServerTransport({})
   response.on('close', () => {
     void transport.close()
@@ -173,7 +193,10 @@ async function handleMcpRequest(
   await transport.handleRequest(request, response, parsedBody)
 }
 
-export async function startLocalMcpBridge(context: any, conversationId: string): Promise<LocalMcpBridge> {
+export async function startLocalMcpBridge(
+  context: any,
+  conversationId: string,
+): Promise<LocalMcpBridge> {
   let requests = 0
   const requestBodies: unknown[] = []
   const httpServer = createServer((request, response) => {
