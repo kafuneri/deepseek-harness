@@ -71,6 +71,14 @@ test('sidecar registers a custom Makers provider without hijacking DeepSeek', as
   assert.doesNotMatch(source, /DEEPSEEK_API_KEY: 'makers-proxy'/)
 })
 
+test('sidecar enables toggle-thinking metadata and off default for Xing4.1-Preview', async () => {
+  const source = await readFile(new URL('../agents/_dsh-web-sidecar.ts', import.meta.url), 'utf8')
+  assert.match(source, /function isToggleThinkingModel/)
+  assert.match(source, /xing4\\\.1-preview/)
+  assert.match(source, /thinkingFormat: 'qwen'/)
+  assert.match(source, /reasoning: 'off'/)
+})
+
 test('API proxy refuses selecting the four shipped agent presets', async () => {
   const source = await readFile(new URL('../agents/api/_proxy.ts', import.meta.url), 'utf8')
   assert.match(source, /LOCKED_BUILT_IN_PRESETS/)

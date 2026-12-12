@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { normalizeGatewayRequest } from '../agents/_gateway-proxy.ts'
+import { isTeleAiGateway, normalizeGatewayRequest } from '../agents/_gateway-proxy.ts'
 
 test('Gateway adapter normalizes developer messages without mutating other fields', () => {
   const input = {
@@ -19,4 +19,51 @@ test('Gateway adapter normalizes developer messages without mutating other field
     ],
     stream: true,
   })
+})
+
+test('Gateway adapter maps enable_thinking to chat_template_kwargs for TeleAI gateway and models', () => {
+  const offPayload = {
+    model: 'Xing4.1-Preview',
+    messages: [{ role: 'user', content: 'hi' }],
+    enable_thinking: false,
+    chat_template_kwargs: { customFlag: 1 },
+  }
+  assert.deepEqual(normalizeGatewayRequest(offPayload, 'https://api-maas.teleai.com.cn/v1'), {
+    model: 'Xing4.1-Preview',
+    messages: [{ role: 'user', content: 'hi' }],
+    chat_template_kwargs: {
+      customFlag: 1,
+      enable_thinking: false,
+    },
+  })
+
+  const onPayload = {
+    model: 'Xing4.1-Preview',
+    messages: [{ role: 'user', content: 'hi' }],
+    enable_thinking: true,
+  }
+  assert.deepEqual(normalizeGatewayRequest(onPayload), {
+    model: 'Xing4.1-Preview',
+    messages: [{ role: 'user', content: 'hi' }],
+    chat_template_kwargs: {
+      enable_thinking: true,
+    },
+  })
+})
+
+test('Gateway adapter preserves top-level enable_thinking for non-TeleAI providers', () => {
+  const input = {
+    model: 'XingChenAGI/Xing4.1-Preview',
+    messages: [{ role: 'user', content: 'hi' }],
+    enable_thinking: false,
+  }
+  assert.deepEqual(normalizeGatewayRequest(input, 'https://api.siliconflow.cn/v1'), input)
+})
+
+test('isTeleAiGateway matches only teleai.com.cn hosts', () => {
+  assert.equal(isTeleAiGateway('https://api-maas.teleai.com.cn/v1'), true)
+  assert.equal(isTeleAiGateway('https://api.siliconflow.cn/v1'), false)
+  assert.equal(isTeleAiGateway('https://ai-gateway.edgeone.link/v1'), false)
+  assert.equal(isTeleAiGateway('not-a-url'), false)
+  assert.equal(isTeleAiGateway(undefined), false)
 })

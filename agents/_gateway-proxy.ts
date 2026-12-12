@@ -18,7 +18,24 @@ async function readJsonBody(request: IncomingMessage): Promise<Record<string, un
   return text ? JSON.parse(text) as Record<string, unknown> : {}
 }
 
-export function normalizeGatewayRequest(body: Record<string, unknown>): Record<string, unknown> {
+export function isTeleAiGateway(baseUrl?: string): boolean {
+  if (!baseUrl) return false
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase()
+    return host === 'teleai.com.cn' || host.endsWith('.teleai.com.cn')
+  } catch {
+    return false
+  }
+}
+
+function isTeleAiDirectModel(model: unknown): boolean {
+  return typeof model === 'string' && /^(?:xing4\.1-preview|xing4\.0-29b-a4b|telechat3-438b-a24b)$/i.test(model.trim())
+}
+
+export function normalizeGatewayRequest(
+  body: Record<string, unknown>,
+  upstreamBaseUrl?: string,
+): Record<string, unknown> {
   const messages = Array.isArray(body.messages)
     ? body.messages.map(message => {
         if (!message || typeof message !== 'object') return message
@@ -26,10 +43,29 @@ export function normalizeGatewayRequest(body: Record<string, unknown>): Record<s
         return record.role === 'developer' ? { ...record, role: 'system' } : record
       })
     : body.messages
-  return {
+  const normalized: Record<string, unknown> = {
     ...body,
     ...(messages === undefined ? {} : { messages }),
   }
+  if (
+    typeof normalized.enable_thinking === 'boolean' &&
+    (isTeleAiGateway(upstreamBaseUrl) || isTeleAiDirectModel(normalized.model))
+  ) {
+    const existingKwargs = normalized.chat_template_kwargs &&
+      typeof normalized.chat_template_kwargs === 'object' &&
+      !Array.isArray(normalized.chat_template_kwargs)
+      ? normalized.chat_template_kwargs as Record<string, unknown>
+      : {}
+    const { enable_thinking, ...rest } = normalized
+    return {
+      ...rest,
+      chat_template_kwargs: {
+        ...existingKwargs,
+        enable_thinking,
+      },
+    }
+  }
+  return normalized
 }
 
 async function proxyGatewayRequest(
@@ -55,20 +91,25 @@ async function proxyGatewayRequest(
   response.on('close', () => {
     if (!response.writableEnded) controller.abort()
   })
-  const body = normalizeGatewayRequest(await readJsonBody(request))
-  if (typeof body.model !== 'string' || !body.model.trim()) {
-    body.model = envValue(context, 'AI_GATEWAY_MODEL') || '@makers/deepseek-v4-flash'
+  const rawBody = await readJsonBody(request)
+  if (typeof rawBody.model !== 'string' || !rawBody.model.trim()) {
+    rawBody.model = envValue(context, 'AI_GATEWAY_MODEL') || '@makers/deepseek-v4-flash'
+  }
+  const body = normalizeGatewayRequest(rawBody, upstreamBaseUrl)
+  const upstreamHeaders: Record<string, string> = {
+    authorization: `Bearer ${apiKey}`,
+    'content-type': 'application/json',
+    accept: 'text/event-stream',
+    'x-gateway-quota-bypass': 'true',
+    'x-prompt-log': 'true',
+    'makers-conversation-id': conversationId,
+  }
+  if (isTeleAiGateway(upstreamBaseUrl) && conversationId) {
+    upstreamHeaders['session-id'] = conversationId
   }
   const upstream = await fetch(`${upstreamBaseUrl}/chat/completions`, {
     method: 'POST',
-    headers: {
-      authorization: `Bearer ${apiKey}`,
-      'content-type': 'application/json',
-      accept: 'text/event-stream',
-      'x-gateway-quota-bypass': 'true',
-      'x-prompt-log': 'true',
-      'makers-conversation-id': conversationId,
-    },
+    headers: upstreamHeaders,
     body: JSON.stringify(body),
     signal: controller.signal,
   })

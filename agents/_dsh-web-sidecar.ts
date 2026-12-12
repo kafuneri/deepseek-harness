@@ -175,6 +175,12 @@ type MakersModel = {
   id: string
   name: string
   reasoning?: boolean
+  thinkingFormat?: 'deepseek' | 'qwen'
+  reasoningEfforts?: Record<string, string | null>
+}
+
+function isToggleThinkingModel(modelId: string): boolean {
+  return /^(?:[^/]+\/)?(?:xing4\.1-preview|xing4\.0-29b-a4b|telechat3-438b-a24b)$/i.test(modelId.trim())
 }
 
 function envString(context: any, key: string): string {
@@ -229,26 +235,44 @@ export async function ensureMakersDefaultModelSettings(home: string, defaultMode
 function makersModelCatalog(defaultModel: string): MakersModel[] {
   const catalog: MakersModel[] = MAKERS_MODELS.map(model => ({ ...model }))
   if (!catalog.some(model => model.id === defaultModel)) {
-    catalog.unshift({ id: defaultModel, name: defaultModel })
+    catalog.unshift(
+      isToggleThinkingModel(defaultModel)
+        ? {
+            id: defaultModel,
+            name: defaultModel,
+            reasoning: true,
+            thinkingFormat: 'qwen',
+            reasoningEfforts: { off: null, high: 'high' },
+          }
+        : { id: defaultModel, name: defaultModel },
+    )
   }
   return catalog
 }
 
 function modelYaml(models: MakersModel[]): string[] {
-  return models.flatMap(model => [
-    `          - id: ${JSON.stringify(model.id)}`,
-    `            name: ${JSON.stringify(model.name)}`,
-    '            contextWindow: 1000000',
-    '            maxTokens: 256000',
-    ...(model.reasoning ? [
+  return models.flatMap(model => {
+    const lines = [
+      `          - id: ${JSON.stringify(model.id)}`,
+      `            name: ${JSON.stringify(model.name)}`,
+      '            contextWindow: 1000000',
+      '            maxTokens: 256000',
+    ]
+    if (!model.reasoning) return lines
+    const thinkingFormat = model.thinkingFormat ?? 'deepseek'
+    const efforts = model.reasoningEfforts ?? { off: null, high: 'high', max: 'max' }
+    const effortLines = Object.entries(efforts).map(([level, wire]) => {
+      const key = level === 'off' ? "'off'" : level
+      return wire === null ? `              ${key}:` : `              ${key}: ${wire}`
+    })
+    return [
+      ...lines,
       '            compat:',
-      '              thinkingFormat: deepseek',
+      `              thinkingFormat: ${thinkingFormat}`,
       '            reasoningEfforts:',
-      "              'off':",
-      '              high: high',
-      '              max: max',
-    ] : []),
-  ])
+      ...effortLines,
+    ]
+  })
 }
 
 async function writeProfilePatch(
@@ -323,6 +347,7 @@ async function writeProfilePatch(
     `        apiKeyEnv: ${MAKERS_GATEWAY_API_KEY_ENV}`,
     '        api: openai-completions',
     `        baseURL: ${JSON.stringify(options.gatewayBaseUrl)}`,
+    ...(isToggleThinkingModel(options.defaultModel) ? ["        reasoning: 'off'"] : []),
     '        models:',
     ...modelYaml(makersModelCatalog(options.defaultModel)),
     '',
