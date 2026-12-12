@@ -1,4 +1,5 @@
 import WebSocket from 'ws'
+import { requireAdminAuth } from '../_auth.ts'
 import { getDshWebSidecar, snapshotDshSettingsYaml, type DshWebSidecar } from '../_dsh-web-sidecar.ts'
 
 function requestPath(context: any): string {
@@ -217,6 +218,8 @@ async function proxy(context: any): Promise<Response> {
 }
 
 export async function onRequest(context: any): Promise<Response> {
+  const denied = requireAdminAuth(context)
+  if (denied) return denied
   try {
     return await proxy(context)
   } catch (error) {

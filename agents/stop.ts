@@ -1,6 +1,9 @@
+import { requireAdminAuth } from './_auth.ts'
 import { stopDshWebSidecar } from './_dsh-web-sidecar.ts'
 
 export async function onRequestPost(context: any): Promise<Response> {
+  const denied = requireAdminAuth(context)
+  if (denied) return denied
   const conversationId = String(context.request?.body?.conversation_id || '').trim()
   if (!conversationId) {
     return Response.json({ ok: false, error: 'conversation_id is required' }, { status: 400 })
