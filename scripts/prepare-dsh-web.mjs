@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -51,7 +52,7 @@ function patchSettingsBundle(source) {
   )
 }
 
-function patchSettingsModelsBundle(source) {
+export function patchSettingsModelsBundle(source) {
   let next = mustReplace(
     source,
     'const welcomeController = new WelcomeNoticeStore(connection.api, connection.isLoopback ? "host" : "memory");',
@@ -60,27 +61,96 @@ function patchSettingsModelsBundle(source) {
   )
   next = mustReplace(
     next,
-    '			intro: "Enter your API keys to use models from the following providers.",',
-    '			intro: "Enter your API keys to use models from the following providers.",\n			makersProvided: "Models are provided by EdgeOne Makers.",\n			learnMore: "Learn more",',
-    'en makers models copy',
+    `			nav: "Models",
+			title: "Models",
+			intro: "Enter your API keys to use models from the following providers.",`,
+    `			nav: "Models & Storage",
+			title: "Models & Storage",
+			intro: "Enter your API keys to use models from the following providers.",
+			panelIntro: "Configured upstream AI gateway models and shared EdgeOne Blob storage quota.",
+			gatewayTitle: "AI Gateway",
+			gatewayReady: "Configured",
+			gatewayUnconfigured: "Incomplete env",
+			gatewayDefaultHost: "EdgeOne Makers / Default",
+			gatewayManagedByEnv: "Managed via AI_GATEWAY_MODEL environment variable (first model is default).",
+			gatewayUsingDefaults: "AI_GATEWAY_MODEL is unset; using built-in Makers model list.",
+			modelDefault: "Default",
+			modelThinking: "Thinking Off / High",
+			storageTitle: "Blob Storage",
+			storageSessions: "Sessions & State",
+			storageArtifacts: "Artifacts (7d TTL)",
+			storageSessionsMeta: "({sessions} session files, {state} state files)",
+			storageArtifactsMeta: "({count} active)",
+			storageHint: "300 MB soft quota shared across synced sessions (200 MB cap) and temporary artifacts (7-day TTL, 23 MB max/file).",
+			refresh: "Refresh",
+			refreshing: "Refreshing…",
+			manageArtifacts: "Manage Artifacts",
+			loading: "Loading gateway and storage status…",
+			statusLoadFailed: "Failed to load status",`,
+    'en models and storage copy',
   )
   next = mustReplace(
     next,
-    '			intro: "填入各提供方的 API 密钥即可使用其模型。",',
-    '			intro: "填入各提供方的 API 密钥即可使用其模型。",\n			makersProvided: "模型由 EdgeOne Makers 提供。",\n			learnMore: "了解更多",',
-    'zh makers models copy',
+    `			nav: "模型",
+			title: "模型",
+			intro: "填入各提供方的 API 密钥即可使用其模型。",`,
+    `			nav: "模型与存储",
+			title: "模型与存储",
+			intro: "填入各提供方的 API 密钥即可使用其模型。",
+			panelIntro: "查看当前 AI 网关接入模型配置与 EdgeOne Blob 共享存储用量。",
+			gatewayTitle: "AI 网关与模型",
+			gatewayReady: "配置就绪",
+			gatewayUnconfigured: "环境变量未完整",
+			gatewayDefaultHost: "EdgeOne Makers / 默认网关",
+			gatewayManagedByEnv: "由环境变量 AI_GATEWAY_MODEL 托管（首个模型为默认模型）。",
+			gatewayUsingDefaults: "未设置 AI_GATEWAY_MODEL，当前使用内置 Makers 模型目录。",
+			modelDefault: "默认",
+			modelThinking: "思考 Off / High",
+			storageTitle: "Blob 存储用量",
+			storageSessions: "对话与工作区状态",
+			storageArtifacts: "产物仓库（7 天有效）",
+			storageSessionsMeta: "（{sessions} 个会话文件 · {state} 个状态文件）",
+			storageArtifactsMeta: "（{count} 个有效产物）",
+			storageHint: "总软配额 300 MB：对话与状态上限 200 MB，产物区动态共享剩余额度（7 天过期，单文件上限 23 MB）。",
+			refresh: "刷新",
+			refreshing: "刷新中…",
+			manageArtifacts: "管理产物",
+			loading: "正在读取网关与存储状态…",
+			statusLoadFailed: "读取状态失败",`,
+    'zh models and storage copy',
   )
   next = mustReplace(
     next,
     '.zGbnIq_candidateId{font-family:var(--ds-font-family-code);overflow-wrap:anywhere;flex:auto;font-size:13px}',
-    '.zGbnIq_candidateId{font-family:var(--ds-font-family-code);overflow-wrap:anywhere;flex:auto;font-size:13px}.zGbnIq_docsLink{color:#3b63f6;font-size:14px;font-weight:600;line-height:22px;text-decoration:none;width:fit-content}.zGbnIq_docsLink:hover{text-decoration:underline}',
-    'models docs link css',
+    '.zGbnIq_candidateId{font-family:var(--ds-font-family-code);overflow-wrap:anywhere;flex:auto;font-size:13px}.zGbnIq_statusCards{flex-direction:column;gap:12px;margin-top:4px;display:flex}.zGbnIq_cardMeta{color:var(--dsw-alias-label-tertiary);margin:0;font-size:12px;line-height:18px}.zGbnIq_modelPills{flex-wrap:wrap;gap:8px;display:flex}.zGbnIq_modelPill{border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);border-radius:8px;align-items:center;gap:6px;max-width:100%;padding:6px 10px;display:inline-flex}.zGbnIq_modelPillId{font-family:var(--ds-font-family-code);color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;font-size:12.5px;line-height:18px}.zGbnIq_modelBadge{border:1px solid var(--dsw-alias-border-l3);color:var(--dsw-alias-label-secondary);border-radius:4px;flex:none;padding:0 5px;font-size:11px;line-height:16px}.zGbnIq_modelBadgeThink{border-color:var(--dsw-alias-brand-primary,#3b63f6);color:var(--dsw-alias-brand-primary,#3b63f6)}.zGbnIq_quotaRow{justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;display:flex}.zGbnIq_quotaTotal{color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500;line-height:20px}.zGbnIq_quotaPct{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}.zGbnIq_quotaBar{background:var(--dsw-alias-bg-module-platform);border-radius:999px;width:100%;height:10px;display:flex;overflow:hidden}.zGbnIq_quotaBarSess{background:var(--dsw-alias-brand-primary,#3b63f6);height:100%;transition:width .2s}.zGbnIq_quotaBarArt{background:var(--dsw-alias-state-success-primary,#10b981);height:100%;transition:width .2s}.zGbnIq_quotaStatList{flex-direction:column;gap:6px;display:flex}.zGbnIq_quotaStat{justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;line-height:18px;display:flex}.zGbnIq_quotaStatLabel{color:var(--dsw-alias-label-secondary);align-items:center;gap:6px;display:inline-flex}.zGbnIq_quotaStatValue{color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}.zGbnIq_legendDot{border-radius:50%;flex:none;width:8px;height:8px;display:inline-block}.zGbnIq_legendDotSess{background:var(--dsw-alias-brand-primary,#3b63f6)}.zGbnIq_legendDotArt{background:var(--dsw-alias-state-success-primary,#10b981)}.zGbnIq_actionLink{text-decoration:none}',
+    'models and storage status css',
   )
   next = mustReplace(
     next,
     '			"section": "zGbnIq_section",',
-    '			"section": "zGbnIq_section",\n			"docsLink": "zGbnIq_docsLink",',
-    'models docs link class',
+    `			"section": "zGbnIq_section",
+			"statusCards": "zGbnIq_statusCards",
+			"cardMeta": "zGbnIq_cardMeta",
+			"modelPills": "zGbnIq_modelPills",
+			"modelPill": "zGbnIq_modelPill",
+			"modelPillId": "zGbnIq_modelPillId",
+			"modelBadge": "zGbnIq_modelBadge",
+			"modelBadgeThink": "zGbnIq_modelBadgeThink",
+			"quotaRow": "zGbnIq_quotaRow",
+			"quotaTotal": "zGbnIq_quotaTotal",
+			"quotaPct": "zGbnIq_quotaPct",
+			"quotaBar": "zGbnIq_quotaBar",
+			"quotaBarSess": "zGbnIq_quotaBarSess",
+			"quotaBarArt": "zGbnIq_quotaBarArt",
+			"quotaStatList": "zGbnIq_quotaStatList",
+			"quotaStat": "zGbnIq_quotaStat",
+			"quotaStatLabel": "zGbnIq_quotaStatLabel",
+			"quotaStatValue": "zGbnIq_quotaStatValue",
+			"legendDot": "zGbnIq_legendDot",
+			"legendDotSess": "zGbnIq_legendDotSess",
+			"legendDotArt": "zGbnIq_legendDotArt",
+			"actionLink": "zGbnIq_actionLink",`,
+    'models and storage class map',
   )
   next = mustReplace(
     next,
@@ -97,7 +167,72 @@ function patchSettingsModelsBundle(source) {
     `		function ModelsSection(props) {
 			const { t } = props;
 			if (t === void 0) return null;
-			const docs = location.hostname.endsWith(".edgeone.dev") ? "https://pages.edgeone.ai/document/models" : "https://cloud.tencent.com/document/product/1552/132748";
+			const [statusState, setStatusState] = (0, react.useState)({
+				loading: true,
+				error: null,
+				data: null
+			});
+			const [reloadNonce, setReloadNonce] = (0, react.useState)(0);
+			(0, react.useEffect)(() => {
+				const abort = new AbortController();
+				setStatusState((prev) => ({
+					...prev,
+					loading: true,
+					error: null
+				}));
+				fetch("/artifacts/?format=json", {
+					credentials: "same-origin",
+					cache: "no-store",
+					signal: abort.signal
+				}).then(async (res) => {
+					if (!res.ok) {
+						let detail = \`HTTP \${res.status}\`;
+						try {
+							const errBody = await res.json();
+							if (errBody && (errBody.message || errBody.error)) detail = errBody.message || errBody.error;
+						} catch {
+						}
+						throw new Error(detail);
+					}
+					return res.json();
+				}).then((data) => {
+					if (!abort.signal.aborted) setStatusState({
+						loading: false,
+						error: null,
+						data
+					});
+				}).catch((err) => {
+					if (abort.signal.aborted) return;
+					setStatusState((prev) => ({
+						loading: false,
+						error: err instanceof Error ? err.message : String(err),
+						data: prev.data
+					}));
+				});
+				return () => abort.abort();
+			}, [reloadNonce]);
+			const fmtBytes = (bytes) => {
+				const value = Math.max(0, Number(bytes) || 0);
+				if (value < 1024) return \`\${value} B\`;
+				if (value < 1048576) return \`\${(value / 1024).toFixed(1)} KB\`;
+				return \`\${(value / 1048576).toFixed(2)} MB\`;
+			};
+			const data = statusState.data;
+			const gateway = data && data.gateway ? data.gateway : {};
+			const models = Array.isArray(gateway.models) ? gateway.models : [];
+			const quota = data && data.quota ? data.quota : {};
+			const totalQuotaBytes = Math.max(1, Number(quota.totalQuotaBytes) || 300 * 1048576);
+			const sessionsQuotaBytes = Math.max(1, Number(quota.sessionsQuotaBytes) || 200 * 1048576);
+			const sessionsTotalBytes = Math.max(0, Number(quota.sessionsTotalBytes) || 0);
+			const artifactsBytes = Math.max(0, Number(quota.artifactsBytes) || 0);
+			const totalBytes = Math.max(0, Number(quota.totalBytes) || 0);
+			const artifactCapBytes = quota.artifactCapBytes === void 0 ? Math.max(0, totalQuotaBytes - sessionsTotalBytes) : Math.max(0, Number(quota.artifactCapBytes) || 0);
+			const sessPct = Math.min(100, sessionsTotalBytes / totalQuotaBytes * 100);
+			const artPct = Math.min(Math.max(0, 100 - sessPct), artifactsBytes / totalQuotaBytes * 100);
+			const totalPct = Math.min(100, totalBytes / totalQuotaBytes * 100);
+			const sessionsCount = Math.max(0, Number(data && data.sessionsCount) || 0);
+			const stateCount = Math.max(0, Number(data && data.stateCount) || 0);
+			const artifactsCount = Array.isArray(data && data.artifacts) ? data.artifacts.length : 0;
 			return (0, react_jsx_runtime.jsxs)("div", {
 				className: ModelsSection_module_css_default["section"],
 				children: [
@@ -107,19 +242,214 @@ function patchSettingsModelsBundle(source) {
 					}),
 					(0, react_jsx_runtime.jsx)("p", {
 						className: ModelsSection_module_css_default["intro"],
-						children: t("makersProvided")
+						children: t("panelIntro")
 					}),
-					(0, react_jsx_runtime.jsx)("a", {
-						className: ModelsSection_module_css_default["docsLink"],
-						href: docs,
-						target: "_blank",
-						rel: "noopener noreferrer",
-						children: t("learnMore")
+					statusState.loading && !data && (0, react_jsx_runtime.jsx)("p", {
+						className: ModelsSection_module_css_default["cardMeta"],
+						children: t("loading")
+					}),
+					statusState.error && (0, react_jsx_runtime.jsxs)("div", {
+						className: ModelsSection_module_css_default["rowHead"],
+						children: [
+							(0, react_jsx_runtime.jsx)("p", {
+								className: ModelsSection_module_css_default["error"],
+								children: \`\${t("statusLoadFailed")}: \${statusState.error}\`
+							}),
+							(0, react_jsx_runtime.jsx)("button", {
+								type: "button",
+								className: ModelsSection_module_css_default["secondaryButton"],
+								onClick: () => setReloadNonce((n) => n + 1),
+								children: t("retry")
+							})
+						]
+					}),
+					data && (0, react_jsx_runtime.jsxs)("div", {
+						className: ModelsSection_module_css_default["statusCards"],
+						children: [
+							(0, react_jsx_runtime.jsxs)("div", {
+								className: ModelsSection_module_css_default["rowCard"],
+								children: [
+									(0, react_jsx_runtime.jsxs)("div", {
+										className: ModelsSection_module_css_default["rowHead"],
+										children: [
+											(0, react_jsx_runtime.jsxs)("div", {
+												className: ModelsSection_module_css_default["rowIdentity"],
+												children: [
+													(0, react_jsx_runtime.jsx)("span", {
+														className: \`\${ModelsSection_module_css_default["credentialDot"]} \${gateway.configured ? ModelsSection_module_css_default["credentialDotConfigured"] : ModelsSection_module_css_default["credentialDotMissing"]}\`
+													}),
+													(0, react_jsx_runtime.jsx)("span", {
+														className: ModelsSection_module_css_default["rowName"],
+														children: gateway.displayName || t("gatewayTitle")
+													}),
+													(0, react_jsx_runtime.jsx)("span", {
+														className: ModelsSection_module_css_default["rowTag"],
+														children: gateway.baseUrlHost || t("gatewayDefaultHost")
+													})
+												]
+											}),
+											(0, react_jsx_runtime.jsx)("div", {
+												className: ModelsSection_module_css_default["rowActions"],
+												children: (0, react_jsx_runtime.jsx)("span", {
+													className: ModelsSection_module_css_default["rowTag"],
+													children: gateway.configured ? t("gatewayReady") : t("gatewayUnconfigured")
+												})
+											})
+										]
+									}),
+									(0, react_jsx_runtime.jsx)("p", {
+										className: ModelsSection_module_css_default["cardMeta"],
+										children: gateway.usingDefaultModels ? t("gatewayUsingDefaults") : t("gatewayManagedByEnv")
+									}),
+									(0, react_jsx_runtime.jsx)("div", {
+										className: ModelsSection_module_css_default["modelPills"],
+										children: models.map((model, idx) => (0, react_jsx_runtime.jsxs)("div", {
+											className: ModelsSection_module_css_default["modelPill"],
+											children: [
+												(0, react_jsx_runtime.jsx)("span", {
+													className: ModelsSection_module_css_default["modelPillId"],
+													children: model.id
+												}),
+												idx === 0 && (0, react_jsx_runtime.jsx)("span", {
+													className: ModelsSection_module_css_default["modelBadge"],
+													children: t("modelDefault")
+												}),
+												model.thinking && (0, react_jsx_runtime.jsx)("span", {
+													className: \`\${ModelsSection_module_css_default["modelBadge"]} \${ModelsSection_module_css_default["modelBadgeThink"]}\`,
+													children: t("modelThinking")
+												})
+											]
+										}, model.id))
+									})
+								]
+							}),
+							(0, react_jsx_runtime.jsxs)("div", {
+								className: ModelsSection_module_css_default["rowCard"],
+								children: [
+									(0, react_jsx_runtime.jsxs)("div", {
+										className: ModelsSection_module_css_default["rowHead"],
+										children: [
+											(0, react_jsx_runtime.jsxs)("div", {
+												className: ModelsSection_module_css_default["rowIdentity"],
+												children: [
+													(0, react_jsx_runtime.jsx)("span", {
+														className: ModelsSection_module_css_default["rowName"],
+														children: t("storageTitle")
+													}),
+													(0, react_jsx_runtime.jsx)("span", {
+														className: ModelsSection_module_css_default["rowTag"],
+														children: "dsh-storage"
+													})
+												]
+											}),
+											(0, react_jsx_runtime.jsxs)("div", {
+												className: ModelsSection_module_css_default["rowActions"],
+												children: [
+													(0, react_jsx_runtime.jsx)("button", {
+														type: "button",
+														className: ModelsSection_module_css_default["secondaryButton"],
+														disabled: statusState.loading,
+														onClick: () => setReloadNonce((n) => n + 1),
+														children: statusState.loading ? t("refreshing") : t("refresh")
+													}),
+													(0, react_jsx_runtime.jsx)("a", {
+														className: \`\${ModelsSection_module_css_default["secondaryButton"]} \${ModelsSection_module_css_default["actionLink"]}\`,
+														href: "/artifacts/",
+														target: "_blank",
+														rel: "noopener noreferrer",
+														children: t("manageArtifacts")
+													})
+												]
+											})
+										]
+									}),
+									(0, react_jsx_runtime.jsxs)("div", {
+										className: ModelsSection_module_css_default["quotaRow"],
+										children: [
+											(0, react_jsx_runtime.jsx)("span", {
+												className: ModelsSection_module_css_default["quotaTotal"],
+												children: \`\${fmtBytes(totalBytes)} / \${fmtBytes(totalQuotaBytes)}\`
+											}),
+											(0, react_jsx_runtime.jsx)("span", {
+												className: ModelsSection_module_css_default["quotaPct"],
+												children: \`\${totalPct.toFixed(1)}%\`
+											})
+										]
+									}),
+									(0, react_jsx_runtime.jsxs)("div", {
+										className: ModelsSection_module_css_default["quotaBar"],
+										role: "progressbar",
+										"aria-valuenow": Math.round(totalPct),
+										"aria-valuemin": 0,
+										"aria-valuemax": 100,
+										children: [
+											(0, react_jsx_runtime.jsx)("div", {
+												className: ModelsSection_module_css_default["quotaBarSess"],
+												style: { width: \`\${sessPct.toFixed(2)}%\` }
+											}),
+											(0, react_jsx_runtime.jsx)("div", {
+												className: ModelsSection_module_css_default["quotaBarArt"],
+												style: { width: \`\${artPct.toFixed(2)}%\` }
+											})
+										]
+									}),
+									(0, react_jsx_runtime.jsxs)("div", {
+										className: ModelsSection_module_css_default["quotaStatList"],
+										children: [
+											(0, react_jsx_runtime.jsxs)("div", {
+												className: ModelsSection_module_css_default["quotaStat"],
+												children: [
+													(0, react_jsx_runtime.jsxs)("span", {
+														className: ModelsSection_module_css_default["quotaStatLabel"],
+														children: [
+															(0, react_jsx_runtime.jsx)("span", {
+																className: \`\${ModelsSection_module_css_default["legendDot"]} \${ModelsSection_module_css_default["legendDotSess"]}\`
+															}),
+															t("storageSessions"),
+															" ",
+															t("storageSessionsMeta").replace("{sessions}", String(sessionsCount)).replace("{state}", String(stateCount))
+														]
+													}),
+													(0, react_jsx_runtime.jsx)("span", {
+														className: ModelsSection_module_css_default["quotaStatValue"],
+														children: \`\${fmtBytes(sessionsTotalBytes)} / \${fmtBytes(sessionsQuotaBytes)}\`
+													})
+												]
+											}),
+											(0, react_jsx_runtime.jsxs)("div", {
+												className: ModelsSection_module_css_default["quotaStat"],
+												children: [
+													(0, react_jsx_runtime.jsxs)("span", {
+														className: ModelsSection_module_css_default["quotaStatLabel"],
+														children: [
+															(0, react_jsx_runtime.jsx)("span", {
+																className: \`\${ModelsSection_module_css_default["legendDot"]} \${ModelsSection_module_css_default["legendDotArt"]}\`
+															}),
+															t("storageArtifacts"),
+															" ",
+															t("storageArtifactsMeta").replace("{count}", String(artifactsCount))
+														]
+													}),
+													(0, react_jsx_runtime.jsx)("span", {
+														className: ModelsSection_module_css_default["quotaStatValue"],
+														children: \`\${fmtBytes(artifactsBytes)} / \${fmtBytes(artifactCapBytes)}\`
+													})
+												]
+											})
+										]
+									}),
+									(0, react_jsx_runtime.jsx)("p", {
+										className: ModelsSection_module_css_default["cardMeta"],
+										children: t("storageHint")
+									})
+								]
+							})
+						]
 					})
 				]
 			});
 		}`,
-    'models section makers copy',
+    'models and storage section ui',
   )
   next = mustReplace(
     next,
@@ -1284,21 +1614,32 @@ window.__DSH_BOOT__ = ${serialized};
 ${makersActionsHead}`
 }
 
-await rm(publicDir, { recursive: true, force: true })
-await mkdir(publicDir, { recursive: true })
-await cp(webDist, publicDir, { recursive: true })
-const entries = await clientPackages()
-if (entries.length < 30) throw new Error(`Expected the DSH Web roster, found only ${String(entries.length)} bundles.`)
-const graph = { rev: hash(JSON.stringify(entries)), entries }
-const shellHtml = await readFile(join(webDist, 'index.html'), 'utf8')
-const headWithCharset = '<head>\n    <meta charset="utf-8" />'
-if (!shellHtml.includes(headWithCharset)) {
-  throw new Error('Published DSH Web index.html no longer declares charset as the first <head> child.')
+function isMainModule() {
+  if (!process.argv[1]) return false
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
 }
-// Keep charset first so the HTML5 encoding sniff (first 1024 bytes) sees UTF-8
-// before the overlay script's Chinese copy. Injecting before charset made first
-// paint mojibake until a reload remembered UTF-8.
-const html = shellHtml.replace(headWithCharset, `${headWithCharset}${makersBootstrap(graph)}`)
-await writeFile(join(root, 'index.html'), html)
-await writeFile(join(publicDir, 'index.html'), html)
-console.log(`Prepared DSH Web with ${String(entries.length)} client plugins.`)
+
+if (isMainModule()) {
+  await rm(publicDir, { recursive: true, force: true })
+  await mkdir(publicDir, { recursive: true })
+  await cp(webDist, publicDir, { recursive: true })
+  const entries = await clientPackages()
+  if (entries.length < 30) throw new Error(`Expected the DSH Web roster, found only ${String(entries.length)} bundles.`)
+  const graph = { rev: hash(JSON.stringify(entries)), entries }
+  const shellHtml = await readFile(join(webDist, 'index.html'), 'utf8')
+  const headWithCharset = '<head>\n    <meta charset="utf-8" />'
+  if (!shellHtml.includes(headWithCharset)) {
+    throw new Error('Published DSH Web index.html no longer declares charset as the first <head> child.')
+  }
+  // Keep charset first so the HTML5 encoding sniff (first 1024 bytes) sees UTF-8
+  // before the overlay script's Chinese copy. Injecting before charset made first
+  // paint mojibake until a reload remembered UTF-8.
+  const html = shellHtml.replace(headWithCharset, `${headWithCharset}${makersBootstrap(graph)}`)
+  await writeFile(join(root, 'index.html'), html)
+  await writeFile(join(publicDir, 'index.html'), html)
+  console.log(`Prepared DSH Web with ${String(entries.length)} client plugins.`)
+}

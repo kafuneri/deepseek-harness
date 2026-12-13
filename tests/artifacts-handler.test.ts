@@ -609,3 +609,79 @@ test('agents/api/artifact streams multi-chunk binary payloads, enforces auth, an
   )
   assert.equal(travRes.status, 400)
 })
+
+test('artifacts JSON status returns session/state counts and sanitized gateway summary without leaking secrets', async () => {
+  const now = 1_760_000_000_000
+  const manifest = {
+    version: 1,
+    updatedAt: now,
+    sessions: {
+      s1: { relPath: 's1', blobKey: 'sessions/s1', bytes: 1024, updatedAt: now, encoding: 'raw' },
+      s2: { relPath: 's2', blobKey: 'sessions/s2', bytes: 2048, updatedAt: now, encoding: 'gzip' },
+    },
+    state: {
+      settings: { relPath: 'settings.yaml', blobKey: 'state/settings.yaml', bytes: 512, updatedAt: now, encoding: 'raw' },
+    },
+    artifacts: {},
+  }
+  const { store } = createMockBlobStore(new Map<string, string | Uint8Array>([
+    ['manifest.json', JSON.stringify(manifest)],
+  ]))
+
+  const configuredEnv = {
+    ADMIN_PASSWORD: 'test-password',
+    ADMIN_SESSION_SECRET: 'test-secret',
+    AI_GATEWAY_BASE_URL: 'https://user:pass@api-maas.teleai.com.cn/v1?token=leak',
+    AI_GATEWAY_API_KEY: 'sk-super-secret-value',
+    AI_GATEWAY_MODEL: 'Xing4.1-Preview, deepseek-ai/DeepSeek-V3:think, , Xing4.1-Preview',
+  }
+  const configuredRes = await handleArtifactsRequest(
+    {
+      request: new Request('https://example.com/artifacts/?format=json', {
+        headers: { authorization: 'Bearer test-password' },
+      }),
+      env: configuredEnv,
+    },
+    () => store,
+    now,
+  )
+  assert.equal(configuredRes.status, 200)
+  const rawText = await configuredRes.text()
+  assert.doesNotMatch(rawText, /sk-super-secret-value/)
+  assert.doesNotMatch(rawText, /user:pass/)
+  assert.doesNotMatch(rawText, /token=leak/)
+  assert.doesNotMatch(rawText, /test-password/)
+  assert.doesNotMatch(rawText, /test-secret/)
+
+  const parsed = JSON.parse(rawText)
+  assert.equal(parsed.sessionsCount, 2)
+  assert.equal(parsed.stateCount, 1)
+  assert.deepEqual(parsed.gateway, {
+    displayName: 'TeleAI',
+    baseUrlHost: 'api-maas.teleai.com.cn',
+    configured: true,
+    usingDefaultModels: false,
+    models: [
+      { id: 'Xing4.1-Preview', thinking: true },
+      { id: 'deepseek-ai/DeepSeek-V3', thinking: true },
+    ],
+  })
+
+  const fallbackRes = await handleArtifactsRequest(
+    {
+      request: new Request('https://example.com/artifacts/?format=json', {
+        headers: { authorization: 'Bearer test-password' },
+      }),
+      env: { ADMIN_PASSWORD: 'test-password', ADMIN_SESSION_SECRET: 'test-secret' },
+    },
+    () => store,
+    now,
+  )
+  assert.equal(fallbackRes.status, 200)
+  const fallback = await fallbackRes.json()
+  assert.equal(fallback.gateway.displayName, 'EdgeOne Makers')
+  assert.equal(fallback.gateway.baseUrlHost, '')
+  assert.equal(fallback.gateway.configured, false)
+  assert.equal(fallback.gateway.usingDefaultModels, true)
+  assert.equal(fallback.gateway.models.length, 7)
+})

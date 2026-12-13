@@ -57,7 +57,7 @@ window.__ModuleLoader__.load({
 		}
 		//#endregion
 		//#region \0dsh-css:/home/runner/work/deepseek-harness/deepseek-harness/packages/client/ui-settings-models/src/client/ModelsSection.module.css.mjs
-		const css$3 = ".zGbnIq_section{max-width:720px;color:var(--dsw-alias-label-primary);flex-direction:column;gap:12px;display:flex}.zGbnIq_title{color:var(--dsw-alias-label-primary);margin:0;font-size:16px;font-weight:500;line-height:24px}.zGbnIq_intro{color:var(--dsw-alias-label-tertiary);margin:0;font-size:14px;line-height:22px}.zGbnIq_notice{color:var(--dsw-alias-state-warn-label);margin:0;font-size:12px;line-height:18px}.zGbnIq_savedNotice{color:var(--dsw-alias-state-success-primary);margin:0;font-size:12px;line-height:18px}.zGbnIq_rows{flex-direction:column;gap:8px;margin:12px 0 0;padding:0;list-style:none;display:flex}.zGbnIq_rowCard{border:1px solid var(--dsw-alias-border-l2);border-radius:12px;flex-direction:column;gap:12px;padding:12px 14px;display:flex}.zGbnIq_rowHead{align-items:center;gap:10px;display:flex}.zGbnIq_rowIdentity{align-items:center;gap:6px;min-width:0;display:inline-flex}.zGbnIq_rowName{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:500;line-height:22px}.zGbnIq_rowTag{border:1px solid var(--dsw-alias-border-l3);color:var(--dsw-alias-label-secondary);border-radius:4px;flex:none;padding:1px 6px;font-size:11px;line-height:16px}.zGbnIq_credentialDot{box-sizing:border-box;border-radius:50%;flex:none;width:8px;height:8px;display:inline-block}.zGbnIq_credentialDotConfigured{background:var(--dsw-alias-state-success-primary)}.zGbnIq_credentialDotMissing{background:var(--dsw-alias-state-error-primary)}.zGbnIq_rowActions{align-items:center;gap:4px;margin-left:auto;display:inline-flex}.zGbnIq_primaryButton,.zGbnIq_secondaryButton,.zGbnIq_addButton{box-sizing:border-box;height:36px;font:inherit;cursor:pointer;border:none;border-radius:18px;justify-content:center;align-items:center;gap:4px;padding:0 14px;font-size:14px;line-height:22px;display:inline-flex}.zGbnIq_primaryButton{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}.zGbnIq_primaryButton:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}.zGbnIq_secondaryButton,.zGbnIq_addButton{border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);background:0 0}.zGbnIq_secondaryButton:hover:not(:disabled),.zGbnIq_addButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.zGbnIq_secondaryButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}.zGbnIq_dangerButton{box-sizing:border-box;height:36px;color:var(--dsw-alias-state-error-primary);font:inherit;cursor:pointer;background:0 0;border:none;border-radius:18px;justify-content:center;align-items:center;padding:0 14px;font-size:14px;line-height:22px;display:inline-flex}.zGbnIq_dangerButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger)}.zGbnIq_rowActions .zGbnIq_secondaryButton,.zGbnIq_rowActions .zGbnIq_dangerButton{border-radius:14px;height:28px;padding:0 10px;font-size:12px;line-height:18px}.zGbnIq_primaryButton:disabled,.zGbnIq_secondaryButton:disabled,.zGbnIq_dangerButton:disabled,.zGbnIq_addButton:disabled,.zGbnIq_linkButton:disabled,.zGbnIq_addModelButton:disabled{opacity:.4;cursor:default}.zGbnIq_primaryButton:focus-visible,.zGbnIq_secondaryButton:focus-visible,.zGbnIq_dangerButton:focus-visible,.zGbnIq_addButton:focus-visible,.zGbnIq_linkButton:focus-visible,.zGbnIq_addModelButton:focus-visible,.zGbnIq_iconButton:focus-visible,.zGbnIq_customizedSummary:focus-visible{box-shadow:0 0 0 2px var(--dsw-alias-border-l3);outline:none}.zGbnIq_editor{background:var(--dsw-alias-bg-module-platform);border-radius:12px;flex-direction:column;gap:14px;padding:14px 16px;display:flex}.zGbnIq_editorHeader{align-items:baseline;gap:8px;display:flex}.zGbnIq_editorTitle{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:500;line-height:22px}.zGbnIq_editorRoute{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}.zGbnIq_field{flex-direction:column;gap:6px;display:flex}.zGbnIq_fieldLabel{color:var(--dsw-alias-label-secondary);align-items:center;gap:10px;font-size:12px;font-weight:500;line-height:18px;display:inline-flex}.zGbnIq_linkButton{box-sizing:border-box;height:28px;color:var(--dsw-alias-label-tertiary);font:inherit;cursor:pointer;background:0 0;border:none;border-radius:14px;align-items:center;padding:0 10px;font-size:12px;line-height:18px;display:inline-flex}.zGbnIq_linkButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}.zGbnIq_advancedHint{color:var(--dsw-alias-label-tertiary);margin:0;font-size:12px;line-height:18px}.zGbnIq_editorActions{justify-content:flex-end;gap:8px;display:flex}.zGbnIq_addBlock{flex-direction:column;gap:12px;display:flex}.zGbnIq_addActions{flex-wrap:wrap;gap:10px;display:flex}.zGbnIq_addButton{border:1px dashed var(--dsw-alias-border-l3);border-radius:12px;flex:1 1 0;gap:6px;min-width:180px;height:44px}.zGbnIq_addCard,.zGbnIq_setupCard{background:var(--dsw-alias-bg-module-platform);border-radius:12px;flex-direction:column;gap:14px;padding:14px 16px;list-style:none;display:flex}.zGbnIq_addCard .zGbnIq_editor,.zGbnIq_setupCard .zGbnIq_editor{background:0 0;padding:0}.zGbnIq_customized{border-top:1px solid var(--dsw-alias-border-l2);padding-top:10px}.zGbnIq_customizedSummary{cursor:pointer;width:fit-content;color:var(--dsw-alias-label-secondary);border-radius:6px;align-items:center;gap:6px;margin-left:-4px;padding:2px 4px;font-size:12px;font-weight:500;line-height:18px;list-style:none;display:flex}.zGbnIq_customizedSummary::-webkit-details-marker{display:none}.zGbnIq_customizedSummary:before{content:\"\";border-bottom:1.5px solid;border-right:1.5px solid;width:5px;height:5px;transition:transform .12s;transform:rotate(-45deg)translate(-1px,-1px)}.zGbnIq_customized[open]>.zGbnIq_customizedSummary:before{transform:rotate(45deg)translate(-1px,-1px)}.zGbnIq_customizedSummary:hover{color:var(--dsw-alias-label-primary)}.zGbnIq_customizedBody{flex-direction:column;gap:12px;padding-top:12px;display:flex}.zGbnIq_modelCatalog{border-top:1px solid var(--dsw-alias-border-l2);flex-direction:column;gap:10px;padding-top:12px;display:flex}.zGbnIq_modelCatalogHeading{flex-direction:column;gap:2px;display:flex}.zGbnIq_modelCatalogTitle{color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;line-height:18px}.zGbnIq_modelCatalogMeta,.zGbnIq_modelEmpty{color:var(--dsw-alias-label-tertiary);margin:0;font-size:12px;line-height:18px}.zGbnIq_modelList{flex-direction:column;gap:8px;display:flex}.zGbnIq_modelListHead{justify-content:space-between;align-items:flex-start;gap:12px;display:flex}.zGbnIq_modelEntry{border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:6px}.zGbnIq_modelRow{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto auto;align-items:center;gap:6px;display:grid}.zGbnIq_iconButton{box-sizing:border-box;width:28px;height:28px;color:var(--dsw-alias-label-tertiary);cursor:pointer;background:0 0;border:none;border-radius:6px;justify-content:center;align-items:center;display:inline-flex}.zGbnIq_iconButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.zGbnIq_iconButton:disabled{cursor:default;opacity:.4}.zGbnIq_iconButtonDanger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}.zGbnIq_modelAdvanced{grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;padding:8px 4px 2px;display:grid}.zGbnIq_modelField{flex-direction:column;gap:4px;display:flex}.zGbnIq_modelFieldLabel{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}.zGbnIq_modelEmpty{border:1px dashed var(--dsw-alias-border-l3);text-align:center;border-radius:8px;padding:12px}.zGbnIq_addModelButton{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);height:28px;color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer;background:0 0;border-radius:14px;align-self:flex-start;align-items:center;gap:4px;padding:0 10px;font-size:12px;line-height:18px;display:inline-flex}.zGbnIq_addModelButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.zGbnIq_input{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);width:100%;height:32px;font:inherit;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);border-radius:8px;padding:0 10px;font-size:14px;line-height:22px}select.zGbnIq_input{cursor:pointer;max-width:240px}.zGbnIq_input:focus{border-color:var(--dsw-alias-brand-primary);outline:none}.zGbnIq_input::placeholder{color:var(--dsw-alias-label-dimmed)}.zGbnIq_input:disabled{opacity:.6;cursor:default}.zGbnIq_selectInput{appearance:none;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\");background-position:right 12px center;background-repeat:no-repeat;background-size:12px 12px;padding-right:32px}.zGbnIq_error{color:var(--dsw-alias-state-error-primary);margin:0;font-size:12px;line-height:18px}.zGbnIq_deleteDialog{width:min(480px,100%)}.zGbnIq_deleteConfirm:not(:disabled){border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}.zGbnIq_deleteConfirm:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger)}.zGbnIq_hiddenLabel{clip:rect(0 0 0 0);white-space:nowrap;width:1px;height:1px;position:absolute;overflow:hidden}@media (prefers-reduced-motion:reduce){.zGbnIq_customizedSummary:before{transition:none}}.zGbnIq_fetchDialog{--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);max-width:520px}.zGbnIq_candidateList{flex-direction:column;gap:2px;max-height:320px;margin:0;padding:0;list-style:none;display:flex;overflow-y:auto}.zGbnIq_candidate{border-radius:6px}.zGbnIq_candidateLabel{cursor:pointer;align-items:center;gap:8px;padding:6px 8px;display:flex}.zGbnIq_candidateId{font-family:var(--ds-font-family-code);overflow-wrap:anywhere;flex:auto;font-size:13px}.zGbnIq_docsLink{color:#3b63f6;font-size:14px;font-weight:600;line-height:22px;text-decoration:none;width:fit-content}.zGbnIq_docsLink:hover{text-decoration:underline}";
+		const css$3 = ".zGbnIq_section{max-width:720px;color:var(--dsw-alias-label-primary);flex-direction:column;gap:12px;display:flex}.zGbnIq_title{color:var(--dsw-alias-label-primary);margin:0;font-size:16px;font-weight:500;line-height:24px}.zGbnIq_intro{color:var(--dsw-alias-label-tertiary);margin:0;font-size:14px;line-height:22px}.zGbnIq_notice{color:var(--dsw-alias-state-warn-label);margin:0;font-size:12px;line-height:18px}.zGbnIq_savedNotice{color:var(--dsw-alias-state-success-primary);margin:0;font-size:12px;line-height:18px}.zGbnIq_rows{flex-direction:column;gap:8px;margin:12px 0 0;padding:0;list-style:none;display:flex}.zGbnIq_rowCard{border:1px solid var(--dsw-alias-border-l2);border-radius:12px;flex-direction:column;gap:12px;padding:12px 14px;display:flex}.zGbnIq_rowHead{align-items:center;gap:10px;display:flex}.zGbnIq_rowIdentity{align-items:center;gap:6px;min-width:0;display:inline-flex}.zGbnIq_rowName{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:500;line-height:22px}.zGbnIq_rowTag{border:1px solid var(--dsw-alias-border-l3);color:var(--dsw-alias-label-secondary);border-radius:4px;flex:none;padding:1px 6px;font-size:11px;line-height:16px}.zGbnIq_credentialDot{box-sizing:border-box;border-radius:50%;flex:none;width:8px;height:8px;display:inline-block}.zGbnIq_credentialDotConfigured{background:var(--dsw-alias-state-success-primary)}.zGbnIq_credentialDotMissing{background:var(--dsw-alias-state-error-primary)}.zGbnIq_rowActions{align-items:center;gap:4px;margin-left:auto;display:inline-flex}.zGbnIq_primaryButton,.zGbnIq_secondaryButton,.zGbnIq_addButton{box-sizing:border-box;height:36px;font:inherit;cursor:pointer;border:none;border-radius:18px;justify-content:center;align-items:center;gap:4px;padding:0 14px;font-size:14px;line-height:22px;display:inline-flex}.zGbnIq_primaryButton{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}.zGbnIq_primaryButton:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}.zGbnIq_secondaryButton,.zGbnIq_addButton{border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);background:0 0}.zGbnIq_secondaryButton:hover:not(:disabled),.zGbnIq_addButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.zGbnIq_secondaryButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}.zGbnIq_dangerButton{box-sizing:border-box;height:36px;color:var(--dsw-alias-state-error-primary);font:inherit;cursor:pointer;background:0 0;border:none;border-radius:18px;justify-content:center;align-items:center;padding:0 14px;font-size:14px;line-height:22px;display:inline-flex}.zGbnIq_dangerButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger)}.zGbnIq_rowActions .zGbnIq_secondaryButton,.zGbnIq_rowActions .zGbnIq_dangerButton{border-radius:14px;height:28px;padding:0 10px;font-size:12px;line-height:18px}.zGbnIq_primaryButton:disabled,.zGbnIq_secondaryButton:disabled,.zGbnIq_dangerButton:disabled,.zGbnIq_addButton:disabled,.zGbnIq_linkButton:disabled,.zGbnIq_addModelButton:disabled{opacity:.4;cursor:default}.zGbnIq_primaryButton:focus-visible,.zGbnIq_secondaryButton:focus-visible,.zGbnIq_dangerButton:focus-visible,.zGbnIq_addButton:focus-visible,.zGbnIq_linkButton:focus-visible,.zGbnIq_addModelButton:focus-visible,.zGbnIq_iconButton:focus-visible,.zGbnIq_customizedSummary:focus-visible{box-shadow:0 0 0 2px var(--dsw-alias-border-l3);outline:none}.zGbnIq_editor{background:var(--dsw-alias-bg-module-platform);border-radius:12px;flex-direction:column;gap:14px;padding:14px 16px;display:flex}.zGbnIq_editorHeader{align-items:baseline;gap:8px;display:flex}.zGbnIq_editorTitle{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:500;line-height:22px}.zGbnIq_editorRoute{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}.zGbnIq_field{flex-direction:column;gap:6px;display:flex}.zGbnIq_fieldLabel{color:var(--dsw-alias-label-secondary);align-items:center;gap:10px;font-size:12px;font-weight:500;line-height:18px;display:inline-flex}.zGbnIq_linkButton{box-sizing:border-box;height:28px;color:var(--dsw-alias-label-tertiary);font:inherit;cursor:pointer;background:0 0;border:none;border-radius:14px;align-items:center;padding:0 10px;font-size:12px;line-height:18px;display:inline-flex}.zGbnIq_linkButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}.zGbnIq_advancedHint{color:var(--dsw-alias-label-tertiary);margin:0;font-size:12px;line-height:18px}.zGbnIq_editorActions{justify-content:flex-end;gap:8px;display:flex}.zGbnIq_addBlock{flex-direction:column;gap:12px;display:flex}.zGbnIq_addActions{flex-wrap:wrap;gap:10px;display:flex}.zGbnIq_addButton{border:1px dashed var(--dsw-alias-border-l3);border-radius:12px;flex:1 1 0;gap:6px;min-width:180px;height:44px}.zGbnIq_addCard,.zGbnIq_setupCard{background:var(--dsw-alias-bg-module-platform);border-radius:12px;flex-direction:column;gap:14px;padding:14px 16px;list-style:none;display:flex}.zGbnIq_addCard .zGbnIq_editor,.zGbnIq_setupCard .zGbnIq_editor{background:0 0;padding:0}.zGbnIq_customized{border-top:1px solid var(--dsw-alias-border-l2);padding-top:10px}.zGbnIq_customizedSummary{cursor:pointer;width:fit-content;color:var(--dsw-alias-label-secondary);border-radius:6px;align-items:center;gap:6px;margin-left:-4px;padding:2px 4px;font-size:12px;font-weight:500;line-height:18px;list-style:none;display:flex}.zGbnIq_customizedSummary::-webkit-details-marker{display:none}.zGbnIq_customizedSummary:before{content:\"\";border-bottom:1.5px solid;border-right:1.5px solid;width:5px;height:5px;transition:transform .12s;transform:rotate(-45deg)translate(-1px,-1px)}.zGbnIq_customized[open]>.zGbnIq_customizedSummary:before{transform:rotate(45deg)translate(-1px,-1px)}.zGbnIq_customizedSummary:hover{color:var(--dsw-alias-label-primary)}.zGbnIq_customizedBody{flex-direction:column;gap:12px;padding-top:12px;display:flex}.zGbnIq_modelCatalog{border-top:1px solid var(--dsw-alias-border-l2);flex-direction:column;gap:10px;padding-top:12px;display:flex}.zGbnIq_modelCatalogHeading{flex-direction:column;gap:2px;display:flex}.zGbnIq_modelCatalogTitle{color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;line-height:18px}.zGbnIq_modelCatalogMeta,.zGbnIq_modelEmpty{color:var(--dsw-alias-label-tertiary);margin:0;font-size:12px;line-height:18px}.zGbnIq_modelList{flex-direction:column;gap:8px;display:flex}.zGbnIq_modelListHead{justify-content:space-between;align-items:flex-start;gap:12px;display:flex}.zGbnIq_modelEntry{border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:6px}.zGbnIq_modelRow{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto auto;align-items:center;gap:6px;display:grid}.zGbnIq_iconButton{box-sizing:border-box;width:28px;height:28px;color:var(--dsw-alias-label-tertiary);cursor:pointer;background:0 0;border:none;border-radius:6px;justify-content:center;align-items:center;display:inline-flex}.zGbnIq_iconButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.zGbnIq_iconButton:disabled{cursor:default;opacity:.4}.zGbnIq_iconButtonDanger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}.zGbnIq_modelAdvanced{grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;padding:8px 4px 2px;display:grid}.zGbnIq_modelField{flex-direction:column;gap:4px;display:flex}.zGbnIq_modelFieldLabel{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}.zGbnIq_modelEmpty{border:1px dashed var(--dsw-alias-border-l3);text-align:center;border-radius:8px;padding:12px}.zGbnIq_addModelButton{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);height:28px;color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer;background:0 0;border-radius:14px;align-self:flex-start;align-items:center;gap:4px;padding:0 10px;font-size:12px;line-height:18px;display:inline-flex}.zGbnIq_addModelButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.zGbnIq_input{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);width:100%;height:32px;font:inherit;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);border-radius:8px;padding:0 10px;font-size:14px;line-height:22px}select.zGbnIq_input{cursor:pointer;max-width:240px}.zGbnIq_input:focus{border-color:var(--dsw-alias-brand-primary);outline:none}.zGbnIq_input::placeholder{color:var(--dsw-alias-label-dimmed)}.zGbnIq_input:disabled{opacity:.6;cursor:default}.zGbnIq_selectInput{appearance:none;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\");background-position:right 12px center;background-repeat:no-repeat;background-size:12px 12px;padding-right:32px}.zGbnIq_error{color:var(--dsw-alias-state-error-primary);margin:0;font-size:12px;line-height:18px}.zGbnIq_deleteDialog{width:min(480px,100%)}.zGbnIq_deleteConfirm:not(:disabled){border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}.zGbnIq_deleteConfirm:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger)}.zGbnIq_hiddenLabel{clip:rect(0 0 0 0);white-space:nowrap;width:1px;height:1px;position:absolute;overflow:hidden}@media (prefers-reduced-motion:reduce){.zGbnIq_customizedSummary:before{transition:none}}.zGbnIq_fetchDialog{--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);max-width:520px}.zGbnIq_candidateList{flex-direction:column;gap:2px;max-height:320px;margin:0;padding:0;list-style:none;display:flex;overflow-y:auto}.zGbnIq_candidate{border-radius:6px}.zGbnIq_candidateLabel{cursor:pointer;align-items:center;gap:8px;padding:6px 8px;display:flex}.zGbnIq_candidateId{font-family:var(--ds-font-family-code);overflow-wrap:anywhere;flex:auto;font-size:13px}.zGbnIq_statusCards{flex-direction:column;gap:12px;margin-top:4px;display:flex}.zGbnIq_cardMeta{color:var(--dsw-alias-label-tertiary);margin:0;font-size:12px;line-height:18px}.zGbnIq_modelPills{flex-wrap:wrap;gap:8px;display:flex}.zGbnIq_modelPill{border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);border-radius:8px;align-items:center;gap:6px;max-width:100%;padding:6px 10px;display:inline-flex}.zGbnIq_modelPillId{font-family:var(--ds-font-family-code);color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;font-size:12.5px;line-height:18px}.zGbnIq_modelBadge{border:1px solid var(--dsw-alias-border-l3);color:var(--dsw-alias-label-secondary);border-radius:4px;flex:none;padding:0 5px;font-size:11px;line-height:16px}.zGbnIq_modelBadgeThink{border-color:var(--dsw-alias-brand-primary,#3b63f6);color:var(--dsw-alias-brand-primary,#3b63f6)}.zGbnIq_quotaRow{justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;display:flex}.zGbnIq_quotaTotal{color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500;line-height:20px}.zGbnIq_quotaPct{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}.zGbnIq_quotaBar{background:var(--dsw-alias-bg-module-platform);border-radius:999px;width:100%;height:10px;display:flex;overflow:hidden}.zGbnIq_quotaBarSess{background:var(--dsw-alias-brand-primary,#3b63f6);height:100%;transition:width .2s}.zGbnIq_quotaBarArt{background:var(--dsw-alias-state-success-primary,#10b981);height:100%;transition:width .2s}.zGbnIq_quotaStatList{flex-direction:column;gap:6px;display:flex}.zGbnIq_quotaStat{justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;line-height:18px;display:flex}.zGbnIq_quotaStatLabel{color:var(--dsw-alias-label-secondary);align-items:center;gap:6px;display:inline-flex}.zGbnIq_quotaStatValue{color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}.zGbnIq_legendDot{border-radius:50%;flex:none;width:8px;height:8px;display:inline-block}.zGbnIq_legendDotSess{background:var(--dsw-alias-brand-primary,#3b63f6)}.zGbnIq_legendDotArt{background:var(--dsw-alias-state-success-primary,#10b981)}.zGbnIq_actionLink{text-decoration:none}";
 		const tagId$3 = "@deepseek-ai/dsh-client-ui-settings-models/ModelsSection.module.css";
 		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=" + JSON.stringify(tagId$3) + "]") === null) {
 			const tag = document.createElement("style");
@@ -72,7 +72,27 @@ window.__ModuleLoader__.load({
 			"error": "zGbnIq_error",
 			"modelRow": "zGbnIq_modelRow",
 			"section": "zGbnIq_section",
-			"docsLink": "zGbnIq_docsLink",
+			"statusCards": "zGbnIq_statusCards",
+			"cardMeta": "zGbnIq_cardMeta",
+			"modelPills": "zGbnIq_modelPills",
+			"modelPill": "zGbnIq_modelPill",
+			"modelPillId": "zGbnIq_modelPillId",
+			"modelBadge": "zGbnIq_modelBadge",
+			"modelBadgeThink": "zGbnIq_modelBadgeThink",
+			"quotaRow": "zGbnIq_quotaRow",
+			"quotaTotal": "zGbnIq_quotaTotal",
+			"quotaPct": "zGbnIq_quotaPct",
+			"quotaBar": "zGbnIq_quotaBar",
+			"quotaBarSess": "zGbnIq_quotaBarSess",
+			"quotaBarArt": "zGbnIq_quotaBarArt",
+			"quotaStatList": "zGbnIq_quotaStatList",
+			"quotaStat": "zGbnIq_quotaStat",
+			"quotaStatLabel": "zGbnIq_quotaStatLabel",
+			"quotaStatValue": "zGbnIq_quotaStatValue",
+			"legendDot": "zGbnIq_legendDot",
+			"legendDotSess": "zGbnIq_legendDotSess",
+			"legendDotArt": "zGbnIq_legendDotArt",
+			"actionLink": "zGbnIq_actionLink",
 			"linkButton": "zGbnIq_linkButton",
 			"hiddenLabel": "zGbnIq_hiddenLabel",
 			"rows": "zGbnIq_rows",
@@ -1762,7 +1782,72 @@ window.__ModuleLoader__.load({
 		function ModelsSection(props) {
 			const { t } = props;
 			if (t === void 0) return null;
-			const docs = location.hostname.endsWith(".edgeone.dev") ? "https://pages.edgeone.ai/document/models" : "https://cloud.tencent.com/document/product/1552/132748";
+			const [statusState, setStatusState] = (0, react.useState)({
+				loading: true,
+				error: null,
+				data: null
+			});
+			const [reloadNonce, setReloadNonce] = (0, react.useState)(0);
+			(0, react.useEffect)(() => {
+				const abort = new AbortController();
+				setStatusState((prev) => ({
+					...prev,
+					loading: true,
+					error: null
+				}));
+				fetch("/artifacts/?format=json", {
+					credentials: "same-origin",
+					cache: "no-store",
+					signal: abort.signal
+				}).then(async (res) => {
+					if (!res.ok) {
+						let detail = `HTTP ${res.status}`;
+						try {
+							const errBody = await res.json();
+							if (errBody && (errBody.message || errBody.error)) detail = errBody.message || errBody.error;
+						} catch {
+						}
+						throw new Error(detail);
+					}
+					return res.json();
+				}).then((data) => {
+					if (!abort.signal.aborted) setStatusState({
+						loading: false,
+						error: null,
+						data
+					});
+				}).catch((err) => {
+					if (abort.signal.aborted) return;
+					setStatusState((prev) => ({
+						loading: false,
+						error: err instanceof Error ? err.message : String(err),
+						data: prev.data
+					}));
+				});
+				return () => abort.abort();
+			}, [reloadNonce]);
+			const fmtBytes = (bytes) => {
+				const value = Math.max(0, Number(bytes) || 0);
+				if (value < 1024) return `${value} B`;
+				if (value < 1048576) return `${(value / 1024).toFixed(1)} KB`;
+				return `${(value / 1048576).toFixed(2)} MB`;
+			};
+			const data = statusState.data;
+			const gateway = data && data.gateway ? data.gateway : {};
+			const models = Array.isArray(gateway.models) ? gateway.models : [];
+			const quota = data && data.quota ? data.quota : {};
+			const totalQuotaBytes = Math.max(1, Number(quota.totalQuotaBytes) || 300 * 1048576);
+			const sessionsQuotaBytes = Math.max(1, Number(quota.sessionsQuotaBytes) || 200 * 1048576);
+			const sessionsTotalBytes = Math.max(0, Number(quota.sessionsTotalBytes) || 0);
+			const artifactsBytes = Math.max(0, Number(quota.artifactsBytes) || 0);
+			const totalBytes = Math.max(0, Number(quota.totalBytes) || 0);
+			const artifactCapBytes = quota.artifactCapBytes === void 0 ? Math.max(0, totalQuotaBytes - sessionsTotalBytes) : Math.max(0, Number(quota.artifactCapBytes) || 0);
+			const sessPct = Math.min(100, sessionsTotalBytes / totalQuotaBytes * 100);
+			const artPct = Math.min(Math.max(0, 100 - sessPct), artifactsBytes / totalQuotaBytes * 100);
+			const totalPct = Math.min(100, totalBytes / totalQuotaBytes * 100);
+			const sessionsCount = Math.max(0, Number(data && data.sessionsCount) || 0);
+			const stateCount = Math.max(0, Number(data && data.stateCount) || 0);
+			const artifactsCount = Array.isArray(data && data.artifacts) ? data.artifacts.length : 0;
 			return (0, react_jsx_runtime.jsxs)("div", {
 				className: ModelsSection_module_css_default["section"],
 				children: [
@@ -1772,14 +1857,209 @@ window.__ModuleLoader__.load({
 					}),
 					(0, react_jsx_runtime.jsx)("p", {
 						className: ModelsSection_module_css_default["intro"],
-						children: t("makersProvided")
+						children: t("panelIntro")
 					}),
-					(0, react_jsx_runtime.jsx)("a", {
-						className: ModelsSection_module_css_default["docsLink"],
-						href: docs,
-						target: "_blank",
-						rel: "noopener noreferrer",
-						children: t("learnMore")
+					statusState.loading && !data && (0, react_jsx_runtime.jsx)("p", {
+						className: ModelsSection_module_css_default["cardMeta"],
+						children: t("loading")
+					}),
+					statusState.error && (0, react_jsx_runtime.jsxs)("div", {
+						className: ModelsSection_module_css_default["rowHead"],
+						children: [
+							(0, react_jsx_runtime.jsx)("p", {
+								className: ModelsSection_module_css_default["error"],
+								children: `${t("statusLoadFailed")}: ${statusState.error}`
+							}),
+							(0, react_jsx_runtime.jsx)("button", {
+								type: "button",
+								className: ModelsSection_module_css_default["secondaryButton"],
+								onClick: () => setReloadNonce((n) => n + 1),
+								children: t("retry")
+							})
+						]
+					}),
+					data && (0, react_jsx_runtime.jsxs)("div", {
+						className: ModelsSection_module_css_default["statusCards"],
+						children: [
+							(0, react_jsx_runtime.jsxs)("div", {
+								className: ModelsSection_module_css_default["rowCard"],
+								children: [
+									(0, react_jsx_runtime.jsxs)("div", {
+										className: ModelsSection_module_css_default["rowHead"],
+										children: [
+											(0, react_jsx_runtime.jsxs)("div", {
+												className: ModelsSection_module_css_default["rowIdentity"],
+												children: [
+													(0, react_jsx_runtime.jsx)("span", {
+														className: `${ModelsSection_module_css_default["credentialDot"]} ${gateway.configured ? ModelsSection_module_css_default["credentialDotConfigured"] : ModelsSection_module_css_default["credentialDotMissing"]}`
+													}),
+													(0, react_jsx_runtime.jsx)("span", {
+														className: ModelsSection_module_css_default["rowName"],
+														children: gateway.displayName || t("gatewayTitle")
+													}),
+													(0, react_jsx_runtime.jsx)("span", {
+														className: ModelsSection_module_css_default["rowTag"],
+														children: gateway.baseUrlHost || t("gatewayDefaultHost")
+													})
+												]
+											}),
+											(0, react_jsx_runtime.jsx)("div", {
+												className: ModelsSection_module_css_default["rowActions"],
+												children: (0, react_jsx_runtime.jsx)("span", {
+													className: ModelsSection_module_css_default["rowTag"],
+													children: gateway.configured ? t("gatewayReady") : t("gatewayUnconfigured")
+												})
+											})
+										]
+									}),
+									(0, react_jsx_runtime.jsx)("p", {
+										className: ModelsSection_module_css_default["cardMeta"],
+										children: gateway.usingDefaultModels ? t("gatewayUsingDefaults") : t("gatewayManagedByEnv")
+									}),
+									(0, react_jsx_runtime.jsx)("div", {
+										className: ModelsSection_module_css_default["modelPills"],
+										children: models.map((model, idx) => (0, react_jsx_runtime.jsxs)("div", {
+											className: ModelsSection_module_css_default["modelPill"],
+											children: [
+												(0, react_jsx_runtime.jsx)("span", {
+													className: ModelsSection_module_css_default["modelPillId"],
+													children: model.id
+												}),
+												idx === 0 && (0, react_jsx_runtime.jsx)("span", {
+													className: ModelsSection_module_css_default["modelBadge"],
+													children: t("modelDefault")
+												}),
+												model.thinking && (0, react_jsx_runtime.jsx)("span", {
+													className: `${ModelsSection_module_css_default["modelBadge"]} ${ModelsSection_module_css_default["modelBadgeThink"]}`,
+													children: t("modelThinking")
+												})
+											]
+										}, model.id))
+									})
+								]
+							}),
+							(0, react_jsx_runtime.jsxs)("div", {
+								className: ModelsSection_module_css_default["rowCard"],
+								children: [
+									(0, react_jsx_runtime.jsxs)("div", {
+										className: ModelsSection_module_css_default["rowHead"],
+										children: [
+											(0, react_jsx_runtime.jsxs)("div", {
+												className: ModelsSection_module_css_default["rowIdentity"],
+												children: [
+													(0, react_jsx_runtime.jsx)("span", {
+														className: ModelsSection_module_css_default["rowName"],
+														children: t("storageTitle")
+													}),
+													(0, react_jsx_runtime.jsx)("span", {
+														className: ModelsSection_module_css_default["rowTag"],
+														children: "dsh-storage"
+													})
+												]
+											}),
+											(0, react_jsx_runtime.jsxs)("div", {
+												className: ModelsSection_module_css_default["rowActions"],
+												children: [
+													(0, react_jsx_runtime.jsx)("button", {
+														type: "button",
+														className: ModelsSection_module_css_default["secondaryButton"],
+														disabled: statusState.loading,
+														onClick: () => setReloadNonce((n) => n + 1),
+														children: statusState.loading ? t("refreshing") : t("refresh")
+													}),
+													(0, react_jsx_runtime.jsx)("a", {
+														className: `${ModelsSection_module_css_default["secondaryButton"]} ${ModelsSection_module_css_default["actionLink"]}`,
+														href: "/artifacts/",
+														target: "_blank",
+														rel: "noopener noreferrer",
+														children: t("manageArtifacts")
+													})
+												]
+											})
+										]
+									}),
+									(0, react_jsx_runtime.jsxs)("div", {
+										className: ModelsSection_module_css_default["quotaRow"],
+										children: [
+											(0, react_jsx_runtime.jsx)("span", {
+												className: ModelsSection_module_css_default["quotaTotal"],
+												children: `${fmtBytes(totalBytes)} / ${fmtBytes(totalQuotaBytes)}`
+											}),
+											(0, react_jsx_runtime.jsx)("span", {
+												className: ModelsSection_module_css_default["quotaPct"],
+												children: `${totalPct.toFixed(1)}%`
+											})
+										]
+									}),
+									(0, react_jsx_runtime.jsxs)("div", {
+										className: ModelsSection_module_css_default["quotaBar"],
+										role: "progressbar",
+										"aria-valuenow": Math.round(totalPct),
+										"aria-valuemin": 0,
+										"aria-valuemax": 100,
+										children: [
+											(0, react_jsx_runtime.jsx)("div", {
+												className: ModelsSection_module_css_default["quotaBarSess"],
+												style: { width: `${sessPct.toFixed(2)}%` }
+											}),
+											(0, react_jsx_runtime.jsx)("div", {
+												className: ModelsSection_module_css_default["quotaBarArt"],
+												style: { width: `${artPct.toFixed(2)}%` }
+											})
+										]
+									}),
+									(0, react_jsx_runtime.jsxs)("div", {
+										className: ModelsSection_module_css_default["quotaStatList"],
+										children: [
+											(0, react_jsx_runtime.jsxs)("div", {
+												className: ModelsSection_module_css_default["quotaStat"],
+												children: [
+													(0, react_jsx_runtime.jsxs)("span", {
+														className: ModelsSection_module_css_default["quotaStatLabel"],
+														children: [
+															(0, react_jsx_runtime.jsx)("span", {
+																className: `${ModelsSection_module_css_default["legendDot"]} ${ModelsSection_module_css_default["legendDotSess"]}`
+															}),
+															t("storageSessions"),
+															" ",
+															t("storageSessionsMeta").replace("{sessions}", String(sessionsCount)).replace("{state}", String(stateCount))
+														]
+													}),
+													(0, react_jsx_runtime.jsx)("span", {
+														className: ModelsSection_module_css_default["quotaStatValue"],
+														children: `${fmtBytes(sessionsTotalBytes)} / ${fmtBytes(sessionsQuotaBytes)}`
+													})
+												]
+											}),
+											(0, react_jsx_runtime.jsxs)("div", {
+												className: ModelsSection_module_css_default["quotaStat"],
+												children: [
+													(0, react_jsx_runtime.jsxs)("span", {
+														className: ModelsSection_module_css_default["quotaStatLabel"],
+														children: [
+															(0, react_jsx_runtime.jsx)("span", {
+																className: `${ModelsSection_module_css_default["legendDot"]} ${ModelsSection_module_css_default["legendDotArt"]}`
+															}),
+															t("storageArtifacts"),
+															" ",
+															t("storageArtifactsMeta").replace("{count}", String(artifactsCount))
+														]
+													}),
+													(0, react_jsx_runtime.jsx)("span", {
+														className: ModelsSection_module_css_default["quotaStatValue"],
+														children: `${fmtBytes(artifactsBytes)} / ${fmtBytes(artifactCapBytes)}`
+													})
+												]
+											})
+										]
+									}),
+									(0, react_jsx_runtime.jsx)("p", {
+										className: ModelsSection_module_css_default["cardMeta"],
+										children: t("storageHint")
+									})
+								]
+							})
+						]
 					})
 				]
 			});
@@ -2459,11 +2739,29 @@ window.__ModuleLoader__.load({
 		/** Copy dictionaries for the Models settings section. */
 		/** English strings (the key-set source of truth for this pair). */
 		const en = {
-			nav: "Models",
-			title: "Models",
+			nav: "Models & Storage",
+			title: "Models & Storage",
 			intro: "Enter your API keys to use models from the following providers.",
-			makersProvided: "Models are provided by EdgeOne Makers.",
-			learnMore: "Learn more",
+			panelIntro: "Configured upstream AI gateway models and shared EdgeOne Blob storage quota.",
+			gatewayTitle: "AI Gateway",
+			gatewayReady: "Configured",
+			gatewayUnconfigured: "Incomplete env",
+			gatewayDefaultHost: "EdgeOne Makers / Default",
+			gatewayManagedByEnv: "Managed via AI_GATEWAY_MODEL environment variable (first model is default).",
+			gatewayUsingDefaults: "AI_GATEWAY_MODEL is unset; using built-in Makers model list.",
+			modelDefault: "Default",
+			modelThinking: "Thinking Off / High",
+			storageTitle: "Blob Storage",
+			storageSessions: "Sessions & State",
+			storageArtifacts: "Artifacts (7d TTL)",
+			storageSessionsMeta: "({sessions} session files, {state} state files)",
+			storageArtifactsMeta: "({count} active)",
+			storageHint: "300 MB soft quota shared across synced sessions (200 MB cap) and temporary artifacts (7-day TTL, 23 MB max/file).",
+			refresh: "Refresh",
+			refreshing: "Refreshing…",
+			manageArtifacts: "Manage Artifacts",
+			loading: "Loading gateway and storage status…",
+			statusLoadFailed: "Failed to load status",
 			edit: "Edit",
 			editProvider: "Edit {provider}",
 			remove: "Delete",
@@ -2557,11 +2855,29 @@ window.__ModuleLoader__.load({
 		};
 		/** Chinese strings (same keys as {@link en}). */
 		const zh = {
-			nav: "模型",
-			title: "模型",
+			nav: "模型与存储",
+			title: "模型与存储",
 			intro: "填入各提供方的 API 密钥即可使用其模型。",
-			makersProvided: "模型由 EdgeOne Makers 提供。",
-			learnMore: "了解更多",
+			panelIntro: "查看当前 AI 网关接入模型配置与 EdgeOne Blob 共享存储用量。",
+			gatewayTitle: "AI 网关与模型",
+			gatewayReady: "配置就绪",
+			gatewayUnconfigured: "环境变量未完整",
+			gatewayDefaultHost: "EdgeOne Makers / 默认网关",
+			gatewayManagedByEnv: "由环境变量 AI_GATEWAY_MODEL 托管（首个模型为默认模型）。",
+			gatewayUsingDefaults: "未设置 AI_GATEWAY_MODEL，当前使用内置 Makers 模型目录。",
+			modelDefault: "默认",
+			modelThinking: "思考 Off / High",
+			storageTitle: "Blob 存储用量",
+			storageSessions: "对话与工作区状态",
+			storageArtifacts: "产物仓库（7 天有效）",
+			storageSessionsMeta: "（{sessions} 个会话文件 · {state} 个状态文件）",
+			storageArtifactsMeta: "（{count} 个有效产物）",
+			storageHint: "总软配额 300 MB：对话与状态上限 200 MB，产物区动态共享剩余额度（7 天过期，单文件上限 23 MB）。",
+			refresh: "刷新",
+			refreshing: "刷新中…",
+			manageArtifacts: "管理产物",
+			loading: "正在读取网关与存储状态…",
+			statusLoadFailed: "读取状态失败",
 			edit: "编辑",
 			editProvider: "编辑 {provider}",
 			remove: "删除",

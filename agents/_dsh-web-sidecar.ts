@@ -4,9 +4,23 @@ import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { startLocalGatewayProxy, type LocalGatewayProxy } from './_gateway-proxy.ts'
+import {
+  DSH_SETTINGS_FILE,
+  MAKERS_GATEWAY_API_KEY_ENV,
+  MAKERS_PROVIDER,
+  ensureMakersDefaultModelSettings,
+  makersModelCatalog,
+  modelYaml,
+  resolveDefaultModel,
+  resolveGatewayDisplayName,
+  shouldDefaultReasoningOff,
+  type MakersModel,
+} from './_gateway-config.ts'
 import { makersMcpPermissionSource } from './_makers-mcp-permission.mjs'
 import { startLocalMcpBridge, type LocalMcpBridge } from './_mcp-bridge.ts'
 import { restoreDshHomeFromBlob, syncDshHomeToBlob } from './_session-sync.ts'
+
+export { ensureMakersDefaultModelSettings }
 
 const require = createRequire(import.meta.url)
 
@@ -27,7 +41,6 @@ export interface DshWebSidecar {
 
 const sidecars = new Map<string, Promise<DshWebSidecar>>()
 const SIDECAR_IDLE_MS = 25 * 60_000
-const DSH_SETTINGS_FILE = 'settings.yaml'
 const DSH_SETTINGS_METADATA_KEY = 'dshSettingsYaml'
 const DSH_SETTINGS_MAX_BYTES = 256 * 1024
 
@@ -161,127 +174,20 @@ async function freePort(): Promise<number> {
   return port
 }
 
-const MAKERS_PROVIDER = 'edgeone-makers'
-const MAKERS_GATEWAY_API_KEY_ENV = 'MAKERS_GATEWAY_API_KEY'
-const DEFAULT_MAKERS_MODEL = '@makers/deepseek-v4-flash'
-// Built-in Makers Models: https://pages.edgeone.ai/zh/document/models-vendors-overview
-const MAKERS_MODELS = [
-  { id: '@makers/hy3', name: 'Hy-3' },
-  { id: '@makers/hy3-preview', name: 'Hy-3-Preview' },
-  { id: '@makers/deepseek-v4-pro', name: 'DeepSeek-V4-Pro', reasoning: true },
-  { id: '@makers/deepseek-v4-flash', name: 'DeepSeek-V4-Flash', reasoning: true },
-  { id: '@makers/minimax-m3', name: 'MiniMax-M3' },
-  { id: '@makers/minimax-m2.7', name: 'MiniMax-M2.7' },
-  { id: '@makers/kimi-k2.6', name: 'Kimi-K2.6' },
-] as const
-
-type MakersModel = {
-  id: string
-  name: string
-  reasoning?: boolean
-  thinkingFormat?: 'deepseek' | 'qwen'
-  reasoningEfforts?: Record<string, string | null>
-}
-
-function isToggleThinkingModel(modelId: string): boolean {
-  return /^(?:[^/]+\/)?(?:xing4\.1-preview|xing4\.0-29b-a4b|telechat3-438b-a24b)$/i.test(modelId.trim())
-}
-
 function envString(context: any, key: string): string {
   const value = context?.env?.[key]
   return typeof value === 'string' ? value.trim() : ''
 }
 
-function makersDefaultModelSection(defaultModel: string): string {
-  return [
-    'agent-default-model:',
-    `  provider: ${MAKERS_PROVIDER}`,
-    `  model: ${JSON.stringify(defaultModel)}`,
-    '',
-  ].join('\n')
-}
-
-function settingsFieldOf(yaml: string, namespace: string, key: string): string | undefined {
-  const block = yaml.match(new RegExp(`^${namespace}:\\n((?:[ \\t]+.*\\n)*)`, 'm'))?.[1] ?? ''
-  const value = block.match(new RegExp(`^[ \\t]+${key}:\\s*(.*)$`, 'm'))?.[1]?.trim()
-  if (!value) return undefined
-  const quoted = value.match(/^(['"])(.*)\1$/)
-  return quoted ? quoted[2] : value
-}
-
-function settingsProviderOf(yaml: string, namespace: string): string | undefined {
-  return settingsFieldOf(yaml, namespace, 'provider')
-}
-
-/** Seed or migrate the Host default to the Makers catalog unless the user already picked a Makers model. */
-export async function ensureMakersDefaultModelSettings(home: string, defaultModel: string): Promise<void> {
-  const path = join(home, DSH_SETTINGS_FILE)
-  let yaml = ''
-  try {
-    yaml = await readFile(path, 'utf8')
-  } catch (error) {
-    const code = error && typeof error === 'object' && 'code' in error
-      ? String((error as { code?: unknown }).code || '')
-      : ''
-    if (code !== 'ENOENT') throw error
-  }
-  if (settingsProviderOf(yaml, 'agent-default-model') === MAKERS_PROVIDER) return
-  const section = makersDefaultModelSection(defaultModel)
-  const next = yaml.trim()
-    ? /^agent-default-model:/m.test(yaml)
-      ? yaml.replace(/^agent-default-model:\n(?:[ \t]+.*\n)*/m, section)
-      : `${yaml.replace(/\s*$/, '')}\n\n${section}`
-    : section
-  await mkdir(home, { recursive: true })
-  await writeFile(path, next)
-}
-
-function makersModelCatalog(defaultModel: string): MakersModel[] {
-  const catalog: MakersModel[] = MAKERS_MODELS.map(model => ({ ...model }))
-  if (!catalog.some(model => model.id === defaultModel)) {
-    catalog.unshift(
-      isToggleThinkingModel(defaultModel)
-        ? {
-            id: defaultModel,
-            name: defaultModel,
-            reasoning: true,
-            thinkingFormat: 'qwen',
-            reasoningEfforts: { off: null, high: 'high' },
-          }
-        : { id: defaultModel, name: defaultModel },
-    )
-  }
-  return catalog
-}
-
-function modelYaml(models: MakersModel[]): string[] {
-  return models.flatMap(model => {
-    const lines = [
-      `          - id: ${JSON.stringify(model.id)}`,
-      `            name: ${JSON.stringify(model.name)}`,
-      '            contextWindow: 1000000',
-      '            maxTokens: 256000',
-    ]
-    if (!model.reasoning) return lines
-    const thinkingFormat = model.thinkingFormat ?? 'deepseek'
-    const efforts = model.reasoningEfforts ?? { off: null, high: 'high', max: 'max' }
-    const effortLines = Object.entries(efforts).map(([level, wire]) => {
-      const key = level === 'off' ? "'off'" : level
-      return wire === null ? `              ${key}:` : `              ${key}: ${wire}`
-    })
-    return [
-      ...lines,
-      '            compat:',
-      `              thinkingFormat: ${thinkingFormat}`,
-      '            reasoningEfforts:',
-      ...effortLines,
-    ]
-  })
-}
-
 async function writeProfilePatch(
   home: string,
-  options: { mcpUrl: string; gatewayBaseUrl: string; defaultModel: string },
+  options: {
+    mcpUrl: string
+    gatewayBaseUrl: string
+    defaultModel: string
+    catalog: MakersModel[]
+    gatewayDisplayName: string
+  },
 ): Promise<void> {
   await mkdir(join(home, 'profiles', 'web'), { recursive: true })
   const presetRoot = join(home, '.agent-presets', 'makers')
@@ -347,13 +253,13 @@ async function writeProfilePatch(
     '  config:',
     '    providers:',
     `      ${MAKERS_PROVIDER}:`,
-    '        displayName: EdgeOne Makers',
+    `        displayName: ${JSON.stringify(options.gatewayDisplayName)}`,
     `        apiKeyEnv: ${MAKERS_GATEWAY_API_KEY_ENV}`,
     '        api: openai-completions',
     `        baseURL: ${JSON.stringify(options.gatewayBaseUrl)}`,
-    ...(isToggleThinkingModel(options.defaultModel) ? ["        reasoning: 'off'"] : []),
+    ...(shouldDefaultReasoningOff(options.catalog, options.defaultModel) ? ["        reasoning: 'off'"] : []),
     '        models:',
-    ...modelYaml(makersModelCatalog(options.defaultModel)),
+    ...modelYaml(options.catalog),
     '',
     '- insert:',
     '    - id: makers-mcp',
@@ -432,7 +338,10 @@ async function startSidecar(context: any, conversationId: string): Promise<DshWe
   ])
   const home = dshHomeFor(conversationId)
   const workspacePath = join(home, 'workspace')
-  const defaultModel = envString(context, 'AI_GATEWAY_MODEL') || DEFAULT_MAKERS_MODEL
+  const rawModelEnv = envString(context, 'AI_GATEWAY_MODEL')
+  const catalog = makersModelCatalog(rawModelEnv)
+  const defaultModel = resolveDefaultModel(rawModelEnv)
+  const gatewayDisplayName = resolveGatewayDisplayName(context?.env)
   const deepseekApiKey = envString(context, 'DEEPSEEK_API_KEY')
   const deepseekBaseUrl = envString(context, 'DEEPSEEK_BASE_URL')
   await mkdir(workspacePath, { recursive: true })
@@ -440,11 +349,13 @@ async function startSidecar(context: any, conversationId: string): Promise<DshWe
   if (!restored.settingsRestored) {
     await restoreDshSettingsYaml(context, conversationId, home)
   }
-  await ensureMakersDefaultModelSettings(home, defaultModel)
+  await ensureMakersDefaultModelSettings(home, defaultModel, catalog.map(model => model.id))
   await writeProfilePatch(home, {
     mcpUrl: mcp.url,
     gatewayBaseUrl: gateway.baseUrl,
     defaultModel,
+    catalog,
+    gatewayDisplayName,
   })
   const fingerprints = restored.fingerprints
 

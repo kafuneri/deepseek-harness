@@ -54,14 +54,50 @@
   * `/etc/openclash/custom/openclash_custom_rules.list` 增加 `tencentags.com` 与 `edgeone.link` 直连规则，解决局域网访问 AGS 沙箱预览域名被误分流海外导致 `SSL_ERROR_SYSCALL` 问题。
 * [x] **整站个人鉴权保护**
   * `middleware.js`（Edge V8 Web Crypto）+ `agents/_auth.ts`（Node 双重校验），通过 `ADMIN_PASSWORD` 与 `ADMIN_SESSION_SECRET` 控制访问；同时支持浏览器 HttpOnly Cookie 登录与 `Authorization: Bearer` 远程 API 调用（供 `agy` 使用）。
-* [x] **EO Blob 统一存储（`dsh-storage`：对话持久化 + 7 天产物直链 `/artifacts/...`）**
+* [x] **EO Blob 统一存储（`dsh-storage`：对话持久化 + 7 天产物直链 `/artifacts/...`）**（commit `73e415b` → `afcb220`）
   * **共享配额**：总软上限 **300 MB**（无额外 280 MB 缓冲线），其中对话与工作区状态软上限 **200 MB**（单会话 8 MB、LRU 自动淘汰），产物区动态上限 **`300 MB - 对话已用`**（单文件上限 **23 MB**，全部统一 **7 天**自动过期、超限按最早创建时间 FIFO 淘汰）。
   * **跨设备对话同步**：前端固定单人工作区 `conversation_id = "dsh-admin-workspace"`；sidecar 启动时从 Blob 恢复 `$DSH_HOME`（`sessions/**/*.jsonl.zstd`、`storages/*.json`、`settings.yaml`），对话流式消息防抖 + 最大 30s 检查点 + 退出前 `flushSync` 增量同步回 Blob。
-  * **沙箱产物持久化**：MCP 工具 `mcp__edgeone__publish_artifact` 支持沙箱 `curl PUT` 预签名直传（或兜底写入），通过鉴权保护的 Edge Function（`edge-functions/artifacts/`）提供 `/artifacts/` 看板、目录入口页与字节 `Range` 断点播放/下载，彻底解决 300s 沙箱回收导致裂图与链接失效问题。
+  * **沙箱产物持久化与大文件流式下载**：MCP 工具 `mcp__edgeone__publish_artifact` 支持沙箱 `curl PUT` 预签名直传（或兜底写入）；升级 `@edgeone/pages-blob` 至 `0.0.21`，主通道 Edge Function（`edge-functions/artifacts/`）通过原生 `ReadableStream` 零拷贝透传突破 1 MB `OverSize` 限制（`<= 512 KB` 保留字节 `Range`），备用通道 `/api/artifact` 由 `middleware.js` 自动注入 `makers-conversation-id` 请求头。20 MiB 二进制文件上传与下载均已线上实测通过。
+
+* [x] **DSH 基座去耦合与「模型与存储」看板**
+  * **多模型与 `:think` 独占目录（`agents/_gateway-config.ts`、`_dsh-web-sidecar.ts`、`_gateway-proxy.ts`）**：按 `,` 拆分 `AI_GATEWAY_MODEL`、支持 `:think` 手动后缀（大小写不敏感）开启 `Off`/`High` 思考开关、非空时仅显示配置模型（不再混入 7 个 `MAKERS_MODELS`）、`settings.yaml` 失效默认模型自动迁移、支持 `AI_GATEWAY_NAME` 或网关域名自动映射展示名称。
+  * **设置页「模型与存储」双卡片（`edge-functions/lib/artifacts-handler.js`、`scripts/prepare-dsh-web.mjs`）**：扩展纯 Edge Function 接口 `GET /artifacts/?format=json` 返回 `sessionsCount`/`stateCount` 与脱敏 `gateway` 摘要（不含 API Key）；将设置页重命名为「模型与存储 / Models & Storage」，同源直拉渲染网关/模型列表与 `dsh-storage`（300 MB 软配额）双色用量条及 `/artifacts/` 跳转入口（不做跨会话 Token 累计统计）。
 
 ---
 
-## 四、待集成的 4 个顶栏小工具（下一阶段开发）
+## 四、已完成细节记录：DSH 基座去耦合与「模型与存储」看板（已实施并验证）
+
+> 原则：在搭建顶栏工具箱外壳前，先完善个人 DSH 基座，彻底解除与 EdgeOne Makers 内置模型的强耦合，并提供零 Agent 消耗的存储可视化；**明确不做**历史全量 Token 累计统计，保持代理层与 Blob 写入极简。
+
+### 任务 A：`AI_GATEWAY_MODEL` 逗号多模型独占列表 + `:think` 后缀 + 去 Makers 耦合
+* [x] **涉及文件**：`agents/_gateway-config.ts`、`agents/_dsh-web-sidecar.ts`、`agents/_gateway-proxy.ts`、`tests/config.test.ts`、`tests/gateway-proxy.test.ts`
+* **具体实现**：
+  1. **多模型解析与去重**：按英文逗号 `,` 拆分 `AI_GATEWAY_MODEL`，去首尾空格、跳过空项、按真实模型 ID 去重。
+  2. **可选 `:think` 后缀**：支持 `模型ID:think`（大小写不敏感）手动为任意自定义模型开启思考开关——剥离 `:think` 后缀作为真实透传 `id` / `name`，并写入 `reasoning: true`、`thinkingFormat: 'qwen'`、`reasoningEfforts: { off: null, high: 'high' }`；已知白名单模型（`Xing4.1-Preview`、`Xing4.0-29B-A4B`、`TeleChat3-438B-A24B`）即使不加 `:think` 仍自动开启思考开关。
+  3. **独占列表逻辑**：当 `AI_GATEWAY_MODEL` 非空时，**仅注册环境变量里声明的模型**（第 1 个为默认模型），不再拼接硬编码的 7 个 `MAKERS_MODELS`；仅当 `AI_GATEWAY_MODEL` 留空时回退至原版 7 模型列表以保持兼容。
+  4. **失效默认模型自动迁移**：`ensureMakersDefaultModelSettings()` 启动时校验从 Blob 恢复的 `settings.yaml` 中的 `agent-default-model.model`；若已不在当前允许模型列表中，自动重置为列表第 1 个模型，避免切换供应商后沿用旧模型报 `API key is invalid`。
+  5. **去 Makers 耦合显示名称**：内部 provider id 保留 `edgeone-makers`（兼容 DSH 前端过滤），分组展示名 `displayName` 优先读取可选环境变量 `AI_GATEWAY_NAME`，未配置时按 `AI_GATEWAY_BASE_URL` 自动映射友好名称（如 `TeleAI`、`SiliconFlow`、`EdgeOne Makers` 或网关主机名）。
+  6. **网关兜底同步**：`agents/_gateway-proxy.ts` 在请求未传 `model` 时的兜底默认值同步取 `AI_GATEWAY_MODEL` 的第 1 个模型（剥离 `:think` 后缀）。
+
+### 任务 B：设置页「模型」改为「模型与存储」（仅展示两块实用信息）
+* **明确不做**：不统计跨会话累计 Token，不侵入 `_gateway-proxy.ts` 解析 SSE `usage`，不额外写入 `token-usage.json`。
+* [x] **后端数据扩展（`edge-functions/lib/artifacts-handler.js`）**：
+  * 在已有纯 Edge Function 接口 `GET /artifacts/?format=json`（0 Agent 消耗、复用 Cookie 鉴权）返回中新增：
+    * `sessionsCount`（`Object.keys(manifest.sessions).length`）与 `stateCount`（`Object.keys(manifest.state).length`）。
+    * 脱敏 `gateway` 摘要对象：`{ displayName, baseUrlHost, configured: Boolean(AI_GATEWAY_BASE_URL && AI_GATEWAY_API_KEY), usingDefaultModels, models: [{ id, thinking }] }`（**严禁返回 `AI_GATEWAY_API_KEY`**）。
+* [x] **前端 UI 替换（`scripts/prepare-dsh-web.mjs` 中的 `patchSettingsModelsBundle()`）**：
+  * 目标插件：`@deepseek-ai/dsh-client-ui-settings-models/client.js`（已确认作用域内已有 `react` 与 `react_jsx_runtime`，英文/中文字典位于第 2461–2466 / 2559–2564 行）。
+  * 导航与标题改名：英文 `nav` / `title` → `"Models & Storage"`，中文 `nav` / `title` → `"模型与存储"`。
+  * `ModelsSection` 组件请求同源 `GET /artifacts/?format=json`（自动携带 `dsh_admin_session` Cookie）渲染两张原生风格卡片：
+    1. **当前网关与模型配置**：展示当前供应商名、网关主机名、配置就绪状态标签，以及当前生效的模型列表（标注默认模型与是否启用 `Off / High` 思考开关）。
+    2. **Blob 存储用量（`dsh-storage`）**：展示总用量双色进度条（`已用 / 300 MB`）、对话与状态占用（`已用 / 200 MB` + 已同步会话文件数）、产物区占用（`已用 / 动态上限` + 活跃 7 天产物数量），提供**「刷新」**按钮与**「管理产物 (`/artifacts/`)」**直达链接。
+* [x] **配套单测更新**：
+  * `tests/dsh-web.test.ts`：更新原 `makersProvided` 断言为「模型与存储」新断言。
+  * `tests/artifacts-handler.test.ts` 与 `tests/config.test.ts` 与 `tests/gateway-proxy.test.ts`：补齐多模型/`:think`/失效模型迁移与 `/artifacts/?format=json` 扩展字段测试。
+
+---
+
+## 五、待集成的 4 个顶栏小工具（基座升级完成后推进）
 
 ### 1. 云端无头浏览器 / 脏活沙箱（兼供本机 `agy` 远程调用）
 * **目标路由**：`agents/toolbox/sandbox.ts`
@@ -98,6 +134,6 @@
 
 ---
 
-## 五、后续增强项（待确认后推进）
+## 六、后续增强项（待确认后推进）
 
 * [ ] **顶栏外壳上线**：编写外壳页 `index.html` + `dsh.html` + 4 个轻前端工具面板，修改 `scripts/prepare-dsh-web.mjs` 配合输出并同步更新 `tests/dsh-web.test.ts`。

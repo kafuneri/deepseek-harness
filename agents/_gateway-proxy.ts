@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { resolveDefaultModel } from './_gateway-config.ts'
 
 export interface LocalGatewayProxy {
   baseUrl: string
@@ -68,6 +69,10 @@ export function normalizeGatewayRequest(
   return normalized
 }
 
+export function resolveFallbackModel(context: any): string {
+  return resolveDefaultModel(envValue(context, 'AI_GATEWAY_MODEL'))
+}
+
 async function proxyGatewayRequest(
   context: any,
   conversationId: string,
@@ -93,7 +98,7 @@ async function proxyGatewayRequest(
   })
   const rawBody = await readJsonBody(request)
   if (typeof rawBody.model !== 'string' || !rawBody.model.trim()) {
-    rawBody.model = envValue(context, 'AI_GATEWAY_MODEL') || '@makers/deepseek-v4-flash'
+    rawBody.model = resolveFallbackModel(context)
   }
   const body = normalizeGatewayRequest(rawBody, upstreamBaseUrl)
   const upstreamHeaders: Record<string, string> = {

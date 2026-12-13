@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { isTeleAiGateway, normalizeGatewayRequest } from '../agents/_gateway-proxy.ts'
+import { isTeleAiGateway, normalizeGatewayRequest, resolveFallbackModel } from '../agents/_gateway-proxy.ts'
 
 test('Gateway adapter normalizes developer messages without mutating other fields', () => {
   const input = {
@@ -66,4 +66,13 @@ test('isTeleAiGateway matches only teleai.com.cn hosts', () => {
   assert.equal(isTeleAiGateway('https://ai-gateway.edgeone.link/v1'), false)
   assert.equal(isTeleAiGateway('not-a-url'), false)
   assert.equal(isTeleAiGateway(undefined), false)
+})
+
+test('resolveFallbackModel picks first comma-separated model and strips :think suffix', () => {
+  assert.equal(
+    resolveFallbackModel({ env: { AI_GATEWAY_MODEL: '  Qwen/Qwen3:think , Other-Model  ' } }),
+    'Qwen/Qwen3',
+  )
+  assert.equal(resolveFallbackModel({ env: { AI_GATEWAY_MODEL: '  ,  ' } }), '@makers/deepseek-v4-flash')
+  assert.equal(resolveFallbackModel({ env: {} }), '@makers/deepseek-v4-flash')
 })

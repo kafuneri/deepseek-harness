@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
+import {
+  MAKERS_MODELS,
+  ensureMakersDefaultModelSettings,
+  isToggleThinkingModel,
+  makersModelCatalog,
+  parseConfiguredModels,
+  resolveDefaultModel,
+  resolveGatewayDisplayName,
+  shouldDefaultReasoningOff,
+} from '../agents/_gateway-config.ts'
 
 test('agent config packages the DSH Web sidecar and allows long runs', async () => {
   const config = JSON.parse(await readFile(new URL('../edgeone.json', import.meta.url), 'utf8'))
@@ -43,24 +55,29 @@ test('sidecar config binds Makers Gateway and MCP bridges', async () => {
 
 test('sidecar registers a custom Makers provider without hijacking DeepSeek', async () => {
   const source = await readFile(new URL('../agents/_dsh-web-sidecar.ts', import.meta.url), 'utf8')
+  const gatewayConfigSource = await readFile(new URL('../agents/_gateway-config.ts', import.meta.url), 'utf8')
   assert.match(source, /id: llm-pi-ai/)
-  assert.match(source, /edgeone-makers/)
-  assert.match(source, /displayName: EdgeOne Makers/)
+  assert.match(source, /\$\{MAKERS_PROVIDER\}:/)
+  assert.match(source, /displayName: \$\{JSON\.stringify\(options\.gatewayDisplayName\)\}/)
   assert.match(source, /id: agent-default-model/)
-  assert.match(source, /MAKERS_GATEWAY_API_KEY/)
-  assert.match(source, /@makers\/hy3/)
-  assert.match(source, /name: 'Hy-3'/)
-  assert.match(source, /@makers\/hy3-preview/)
-  assert.match(source, /name: 'Hy-3-Preview'/)
-  assert.match(source, /@makers\/deepseek-v4-pro/)
-  assert.match(source, /@makers\/deepseek-v4-flash/)
-  assert.match(source, /@makers\/minimax-m3/)
-  assert.match(source, /name: 'MiniMax-M3'/)
-  assert.match(source, /@makers\/minimax-m2\.7/)
-  assert.match(source, /name: 'MiniMax-M2\.7'/)
-  assert.match(source, /@makers\/kimi-k2\.6/)
-  assert.match(source, /name: 'Kimi-K2\.6'/)
+  assert.match(source, /apiKeyEnv: \$\{MAKERS_GATEWAY_API_KEY_ENV\}/)
+  assert.match(gatewayConfigSource, /'edgeone-makers'/)
+  assert.match(gatewayConfigSource, /'MAKERS_GATEWAY_API_KEY'/)
+  assert.match(gatewayConfigSource, /@makers\/hy3/)
+  assert.match(gatewayConfigSource, /name: 'Hy-3'/)
+  assert.match(gatewayConfigSource, /@makers\/hy3-preview/)
+  assert.match(gatewayConfigSource, /name: 'Hy-3-Preview'/)
+  assert.match(gatewayConfigSource, /@makers\/deepseek-v4-pro/)
+  assert.match(gatewayConfigSource, /@makers\/deepseek-v4-flash/)
+  assert.match(gatewayConfigSource, /@makers\/minimax-m3/)
+  assert.match(gatewayConfigSource, /name: 'MiniMax-M3'/)
+  assert.match(gatewayConfigSource, /@makers\/minimax-m2\.7/)
+  assert.match(gatewayConfigSource, /name: 'MiniMax-M2\.7'/)
+  assert.match(gatewayConfigSource, /@makers\/kimi-k2\.6/)
+  assert.match(gatewayConfigSource, /name: 'Kimi-K2\.6'/)
   assert.match(source, /ensureMakersDefaultModelSettings/)
+  assert.match(source, /resolveGatewayDisplayName/)
+  assert.match(source, /shouldDefaultReasoningOff/)
   assert.match(source, /id: permission/)
   assert.match(source, /Inspect the EdgeOne Makers sandbox/)
   assert.match(source, /makers-mcp-permission/)
@@ -71,12 +88,98 @@ test('sidecar registers a custom Makers provider without hijacking DeepSeek', as
   assert.doesNotMatch(source, /DEEPSEEK_API_KEY: 'makers-proxy'/)
 })
 
-test('sidecar enables toggle-thinking metadata and off default for Xing4.1-Preview', async () => {
-  const source = await readFile(new URL('../agents/_dsh-web-sidecar.ts', import.meta.url), 'utf8')
-  assert.match(source, /function isToggleThinkingModel/)
-  assert.match(source, /xing4\\\.1-preview/)
-  assert.match(source, /thinkingFormat: 'qwen'/)
-  assert.match(source, /reasoning: 'off'/)
+test('sidecar enables toggle-thinking metadata and off default for Xing4.1-Preview and :think models', async () => {
+  const gatewayConfigSource = await readFile(new URL('../agents/_gateway-config.ts', import.meta.url), 'utf8')
+  const sidecarSource = await readFile(new URL('../agents/_dsh-web-sidecar.ts', import.meta.url), 'utf8')
+  assert.match(gatewayConfigSource, /function isToggleThinkingModel/)
+  assert.match(gatewayConfigSource, /xing4\\\.1-preview/)
+  assert.match(gatewayConfigSource, /thinkingFormat: 'qwen'/)
+  assert.match(sidecarSource, /reasoning: 'off'/)
+  assert.equal(isToggleThinkingModel('Xing4.1-Preview'), true)
+  assert.equal(isToggleThinkingModel('XingChenAGI/Xing4.1-Preview'), true)
+  assert.equal(isToggleThinkingModel('TeleChat3-438B-A24B'), true)
+  assert.equal(isToggleThinkingModel('DeepSeek-V3'), false)
+})
+
+test('parseConfiguredModels, makersModelCatalog, and resolveDefaultModel support exclusive lists and :think suffix', () => {
+  const parsed = parseConfiguredModels(' Xing4.1-Preview , , Model-A:THINK , qwen3:32b , qwen3:32b:think , Model-A , :think ')
+  assert.deepEqual(parsed, [
+    { id: 'Xing4.1-Preview', name: 'Xing4.1-Preview', thinking: true, explicitThink: false },
+    { id: 'Model-A', name: 'Model-A', thinking: true, explicitThink: true },
+    { id: 'qwen3:32b', name: 'qwen3:32b', thinking: true, explicitThink: true },
+  ])
+
+  const customCatalog = makersModelCatalog('custom-fast, custom-reasoner:think, @makers/deepseek-v4-flash')
+  assert.equal(customCatalog.length, 3)
+  assert.deepEqual(customCatalog.map(m => m.id), ['custom-fast', 'custom-reasoner', '@makers/deepseek-v4-flash'])
+  assert.equal(customCatalog.some(m => m.id === '@makers/hy3'), false)
+  assert.deepEqual(customCatalog[0], { id: 'custom-fast', name: 'custom-fast' })
+  assert.deepEqual(customCatalog[1], {
+    id: 'custom-reasoner',
+    name: 'custom-reasoner',
+    reasoning: true,
+    thinkingFormat: 'qwen',
+    reasoningEfforts: { off: null, high: 'high' },
+  })
+  assert.deepEqual(customCatalog[2], { id: '@makers/deepseek-v4-flash', name: 'DeepSeek-V4-Flash', reasoning: true })
+
+  assert.equal(resolveDefaultModel('custom-reasoner:think, custom-fast'), 'custom-reasoner')
+  assert.equal(resolveDefaultModel('  ,  '), '@makers/deepseek-v4-flash')
+  assert.equal(shouldDefaultReasoningOff(customCatalog, 'custom-reasoner'), true)
+  assert.equal(shouldDefaultReasoningOff(customCatalog, 'custom-fast'), false)
+
+  const fallbackCatalog = makersModelCatalog('')
+  assert.equal(fallbackCatalog.length, MAKERS_MODELS.length)
+  assert.equal(fallbackCatalog[0].id, '@makers/hy3')
+})
+
+test('resolveGatewayDisplayName decouples provider branding from Makers when custom gateway is set', () => {
+  assert.equal(resolveGatewayDisplayName({
+    AI_GATEWAY_NAME: 'My TeleAI',
+    AI_GATEWAY_BASE_URL: 'https://api-maas.teleai.com.cn/v1',
+  }), 'My TeleAI')
+  assert.equal(resolveGatewayDisplayName({ AI_GATEWAY_BASE_URL: 'https://api-maas.teleai.com.cn/v1' }), 'TeleAI')
+  assert.equal(resolveGatewayDisplayName({ AI_GATEWAY_BASE_URL: 'https://api.siliconflow.cn/v1' }), 'SiliconFlow')
+  assert.equal(resolveGatewayDisplayName({ AI_GATEWAY_BASE_URL: 'https://ai-gateway.edgeone.link/v1' }), 'EdgeOne Makers')
+  assert.equal(resolveGatewayDisplayName({ AI_GATEWAY_BASE_URL: 'https://llm.custom-proxy.internal/v1' }), 'llm.custom-proxy.internal')
+  assert.equal(resolveGatewayDisplayName({}), 'EdgeOne Makers')
+  assert.equal(resolveGatewayDisplayName({ AI_GATEWAY_MODEL: 'my-model' }), 'AI Gateway')
+})
+
+test('ensureMakersDefaultModelSettings seeds, preserves valid choices, and migrates stale models', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-gateway-config-'))
+  const settingsPath = join(home, 'settings.yaml')
+  try {
+    // 1. Seed missing settings.yaml
+    await ensureMakersDefaultModelSettings(home, 'Xing4.1-Preview', ['Xing4.1-Preview'])
+    let yaml = await readFile(settingsPath, 'utf8')
+    assert.match(yaml, /provider: edgeone-makers/)
+    assert.match(yaml, /model: "Xing4\.1-Preview"/)
+
+    // 2. Preserve still-valid model even when it is not index 0
+    await writeFile(settingsPath, 'locale:\n  preference: zh\n\nagent-default-model:\n  provider: edgeone-makers\n  model: "Model-B"')
+    await ensureMakersDefaultModelSettings(home, 'Model-A', ['Model-A', 'Model-B'])
+    yaml = await readFile(settingsPath, 'utf8')
+    assert.match(yaml, /model: "Model-B"/)
+
+    // 3. Migrate stale @makers/deepseek-v4-flash without trailing newline and preserve locale
+    await writeFile(settingsPath, 'locale:\n  preference: zh\n\nagent-default-model:\n  provider: edgeone-makers\n  model: "@makers/deepseek-v4-flash"')
+    await ensureMakersDefaultModelSettings(home, 'Xing4.1-Preview', ['Xing4.1-Preview', 'Model-B'])
+    yaml = await readFile(settingsPath, 'utf8')
+    assert.match(yaml, /locale:\n  preference: zh/)
+    assert.match(yaml, /provider: edgeone-makers/)
+    assert.match(yaml, /model: "Xing4\.1-Preview"/)
+    assert.doesNotMatch(yaml, /deepseek-v4-flash/)
+
+    // 4. Migrate non-Makers provider
+    await writeFile(settingsPath, 'agent-default-model:\n  provider: deepseek\n  model: deepseek-chat\n')
+    await ensureMakersDefaultModelSettings(home, 'Xing4.1-Preview', ['Xing4.1-Preview'])
+    yaml = await readFile(settingsPath, 'utf8')
+    assert.match(yaml, /provider: edgeone-makers/)
+    assert.match(yaml, /model: "Xing4\.1-Preview"/)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
 })
 
 test('API proxy refuses selecting the four shipped agent presets', async () => {

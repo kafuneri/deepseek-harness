@@ -13,6 +13,114 @@ const TOTAL_SOFT_QUOTA_BYTES = 300 * 1024 * 1024;
 const SESSIONS_SOFT_QUOTA_BYTES = 200 * 1024 * 1024;
 export const EDGE_RANGE_MAX_BYTES = 512 * 1024;
 
+const DEFAULT_GATEWAY_MODELS = [
+  { id: '@makers/hy3', thinking: false },
+  { id: '@makers/hy3-preview', thinking: false },
+  { id: '@makers/deepseek-v4-pro', thinking: true },
+  { id: '@makers/deepseek-v4-flash', thinking: true },
+  { id: '@makers/minimax-m3', thinking: false },
+  { id: '@makers/minimax-m2.7', thinking: false },
+  { id: '@makers/kimi-k2.6', thinking: false },
+];
+
+const KNOWN_GATEWAY_HOSTS = [
+  { match: host => host === 'teleai.com.cn' || host.endsWith('.teleai.com.cn'), label: 'TeleAI' },
+  {
+    match: host =>
+      host === 'siliconflow.cn'
+      || host.endsWith('.siliconflow.cn')
+      || host === 'siliconflow.com'
+      || host.endsWith('.siliconflow.com'),
+    label: 'SiliconFlow',
+  },
+  { match: host => host.includes('edgeone') || host.includes('makers'), label: 'EdgeOne Makers' },
+  { match: host => host === 'deepseek.com' || host.endsWith('.deepseek.com'), label: 'DeepSeek' },
+  { match: host => host === 'openai.com' || host.endsWith('.openai.com'), label: 'OpenAI' },
+  { match: host => host === 'openrouter.ai' || host.endsWith('.openrouter.ai'), label: 'OpenRouter' },
+  { match: host => host === 'anthropic.com' || host.endsWith('.anthropic.com'), label: 'Anthropic' },
+  {
+    match: host => host === 'dashscope.aliyuncs.com' || host.endsWith('.dashscope.aliyuncs.com'),
+    label: 'DashScope',
+  },
+  { match: host => host === 'volces.com' || host.endsWith('.volces.com'), label: 'Volcengine Ark' },
+  { match: host => host === 'bigmodel.cn' || host.endsWith('.bigmodel.cn'), label: 'Zhipu AI' },
+  {
+    match: host =>
+      host === 'moonshot.cn'
+      || host.endsWith('.moonshot.cn')
+      || host === 'moonshot.ai'
+      || host.endsWith('.moonshot.ai'),
+    label: 'Moonshot',
+  },
+];
+
+function isToggleThinkingModel(modelId) {
+  return /^(?:[^/]+\/)?(?:xing4\.1-preview|xing4\.0-29b-a4b|telechat3-438b-a24b)$/i.test(String(modelId || '').trim());
+}
+
+function parseGatewayModels(rawModelEnv) {
+  if (typeof rawModelEnv !== 'string' || !rawModelEnv.trim()) return [];
+  const models = [];
+  const byId = new Map();
+  for (const rawPart of rawModelEnv.split(',')) {
+    const token = rawPart.trim();
+    if (!token) continue;
+    const thinkMatch = /^(.*?):think$/i.exec(token);
+    const id = (thinkMatch ? thinkMatch[1] : token).trim();
+    if (!id) continue;
+    const explicitThink = Boolean(thinkMatch);
+    const existing = byId.get(id);
+    if (existing) {
+      if (explicitThink) existing.thinking = true;
+      continue;
+    }
+    const builtIn = DEFAULT_GATEWAY_MODELS.find(item => item.id === id);
+    const thinking = explicitThink ? true : builtIn ? builtIn.thinking : isToggleThinkingModel(id);
+    const entry = { id, thinking };
+    byId.set(id, entry);
+    models.push(entry);
+  }
+  return models;
+}
+
+function resolveGatewayHost(baseUrl) {
+  const raw = typeof baseUrl === 'string' ? baseUrl.trim() : '';
+  if (!raw) return '';
+  try {
+    return new URL(raw).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function buildGatewaySummary(env) {
+  const baseUrl = envStr(env, 'AI_GATEWAY_BASE_URL');
+  const apiKey = envStr(env, 'AI_GATEWAY_API_KEY');
+  const configuredModels = parseGatewayModels(envStr(env, 'AI_GATEWAY_MODEL'));
+  const usingDefaultModels = configuredModels.length === 0;
+  const baseUrlHost = resolveGatewayHost(baseUrl);
+  const explicitName = envStr(env, 'AI_GATEWAY_NAME');
+
+  let displayName = explicitName;
+  if (!displayName && baseUrlHost) {
+    const matched = KNOWN_GATEWAY_HOSTS.find(item => item.match(baseUrlHost));
+    displayName = matched ? matched.label : baseUrlHost;
+  }
+  if (!displayName) {
+    displayName = usingDefaultModels ? 'EdgeOne Makers' : 'AI Gateway';
+  }
+
+  return {
+    displayName,
+    baseUrlHost,
+    configured: Boolean(baseUrl && apiKey),
+    usingDefaultModels,
+    models: usingDefaultModels
+      ? DEFAULT_GATEWAY_MODELS.map(item => ({ ...item }))
+      : configuredModels,
+  };
+}
+
 function utf8ToBytes(str) {
   return new TextEncoder().encode(str);
 }
@@ -606,13 +714,21 @@ export async function handleArtifactsRequest(context, getBlobStore, now = Date.n
       const wantsJson = url.searchParams.get('format') === 'json'
         || (request.headers.get('accept') || '').toLowerCase().includes('application/json');
       if (wantsJson) {
-        return new Response(method === 'HEAD' ? null : JSON.stringify({ quota, artifacts: active }), {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/json; charset=utf-8',
-            'Cache-Control': 'no-store',
+        const sessionsCount = Object.keys(manifest.sessions).length;
+        const stateCount = Object.keys(manifest.state).length;
+        const gateway = buildGatewaySummary(env);
+        return new Response(
+          method === 'HEAD'
+            ? null
+            : JSON.stringify({ quota, sessionsCount, stateCount, gateway, artifacts: active }),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'no-store',
+            },
           },
-        });
+        );
       }
 
       const html = renderDashboardHtml(quota, active, now);
