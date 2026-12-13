@@ -1,0 +1,256 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { handleArtifactsRequest } from '../edge-functions/lib/artifacts-handler.js'
+import { COOKIE_NAME, resolveSessionSecret, signSessionJwt } from '../middleware.js'
+
+const MB = 1024 * 1024
+
+function createMockBlobStore(initial = new Map<string, string | Uint8Array>()) {
+  const data = new Map<string, string | Uint8Array>(initial)
+  return {
+    data,
+    store: {
+      async get(key: string, options: { type?: string } = {}) {
+        const raw = data.get(key)
+        if (raw === undefined) return null
+        if (options.type === 'json') {
+          const text = typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8')
+          return JSON.parse(text)
+        }
+        if (options.type === 'arrayBuffer') {
+          const buf = typeof raw === 'string' ? Buffer.from(raw, 'utf8') : Buffer.from(raw)
+          return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
+        }
+        return typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8')
+      },
+      async setJSON(key: string, value: unknown) {
+        data.set(key, JSON.stringify(value))
+      },
+      async delete(key: string) {
+        data.delete(key)
+      },
+    },
+  }
+}
+
+test('artifacts handler enforces fail-closed 503 and 401 auth and accepts JWT cookie or Bearer', async () => {
+  const { store } = createMockBlobStore()
+  const env = { ADMIN_PASSWORD: 'test-password', ADMIN_SESSION_SECRET: 'test-secret' }
+  const now = 1_760_000_000_000
+
+  const res503 = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/'), env: {} },
+    () => store,
+    now,
+  )
+  assert.equal(res503.status, 503)
+
+  const res401 = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/'), env },
+    () => store,
+    now,
+  )
+  assert.equal(res401.status, 401)
+
+  const secret = await resolveSessionSecret(env)
+  const jwt = await signSessionJwt(secret, 3600)
+  const resCookie = await handleArtifactsRequest(
+    {
+      request: new Request('https://example.com/artifacts/?format=json', {
+        headers: { cookie: `${COOKIE_NAME}=${jwt}` },
+      }),
+      env,
+    },
+    () => store,
+  )
+  assert.equal(resCookie.status, 200)
+  const body = await resCookie.json()
+  assert.equal(body.quota.totalQuotaBytes, 300 * MB)
+  assert.deepEqual(body.artifacts, [])
+
+  const resBearer = await handleArtifactsRequest(
+    {
+      request: new Request('https://example.com/artifacts/', {
+        headers: { authorization: 'Bearer test-password' },
+      }),
+      env,
+    },
+    () => store,
+  )
+  assert.equal(resBearer.status, 200)
+  assert.match(await resBearer.text(), /持久化产物仓库/)
+})
+
+test('artifacts handler serves bundle redirects, index.html, directory listing, Range, downloads, expiry, and DELETE', async () => {
+  const env = { ADMIN_PASSWORD: 'test-password', ADMIN_SESSION_SECRET: 'test-secret' }
+  const now = 1_760_000_000_000
+  const videoBytes = Buffer.from('0123456789ABCDEFGHIJ')
+
+  const manifest = {
+    version: 1,
+    updatedAt: now,
+    sessions: {
+      s1: { relPath: 's1', blobKey: 'sessions/s1', bytes: 50 * MB, updatedAt: now, encoding: 'raw' },
+    },
+    state: {},
+    artifacts: {
+      '20261213-100000-aa11bb': {
+        id: '20261213-100000-aa11bb',
+        createdAt: now - 1000,
+        expiresAt: now + 6 * 24 * 3600 * 1000,
+        totalBytes: 120 + videoBytes.byteLength,
+        title: '实测报告',
+        entry: 'index.html',
+        files: [
+          { relPath: 'index.html', blobKey: 'artifacts/20261213-100000-aa11bb/index.html', bytes: 29, contentType: 'text/html; charset=utf-8' },
+          { relPath: 'demo.mp4', blobKey: 'artifacts/20261213-100000-aa11bb/demo.mp4', bytes: videoBytes.byteLength, contentType: 'video/mp4' },
+        ],
+      },
+      '20261213-100001-cc22dd': {
+        id: '20261213-100001-cc22dd',
+        createdAt: now - 2000,
+        expiresAt: now + 5 * 24 * 3600 * 1000,
+        totalBytes: 9,
+        title: '纯文件包',
+        files: [
+          { relPath: 'report.pdf', blobKey: 'artifacts/20261213-100001-cc22dd/report.pdf', bytes: 9, contentType: 'application/pdf' },
+        ],
+      },
+      '20261201-000000-expired': {
+        id: '20261201-000000-expired',
+        createdAt: now - 10 * 24 * 3600 * 1000,
+        expiresAt: now - 1000,
+        totalBytes: 5,
+        files: [
+          { relPath: 'old.txt', blobKey: 'artifacts/20261201-000000-expired/old.txt', bytes: 5, contentType: 'text/plain; charset=utf-8' },
+        ],
+      },
+    },
+  }
+
+  const { data, store } = createMockBlobStore(new Map<string, string | Uint8Array>([
+    ['manifest.json', JSON.stringify(manifest)],
+    ['artifacts/20261213-100000-aa11bb/index.html', '<h1>Artifact Report</h1>'],
+    ['artifacts/20261213-100000-aa11bb/demo.mp4', videoBytes],
+    ['artifacts/20261213-100001-cc22dd/report.pdf', '%PDF-1.4\n'],
+    ['artifacts/20261201-000000-expired/old.txt', 'stale'],
+  ]))
+
+  const authHeaders = { authorization: 'Bearer test-password' }
+
+  // Bundle without trailing slash -> 302 redirect
+  const redirectRes = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/20261213-100000-aa11bb', { headers: authHeaders }), env },
+    () => store,
+    now,
+  )
+  assert.equal(redirectRes.status, 302)
+  assert.equal(redirectRes.headers.get('location'), '/artifacts/20261213-100000-aa11bb/')
+
+  // Bundle with index.html serves HTML directly
+  const indexRes = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/20261213-100000-aa11bb/', { headers: authHeaders }), env },
+    () => store,
+    now,
+  )
+  assert.equal(indexRes.status, 200)
+  assert.match(indexRes.headers.get('content-type') || '', /text\/html/)
+  assert.equal(await indexRes.text(), '<h1>Artifact Report</h1>')
+
+  // Bundle without index.html generates directory listing page
+  const dirRes = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/20261213-100001-cc22dd/', { headers: authHeaders }), env },
+    () => store,
+    now,
+  )
+  assert.equal(dirRes.status, 200)
+  const dirHtml = await dirRes.text()
+  assert.match(dirHtml, /纯文件包/)
+  assert.match(dirHtml, /report\.pdf\?download=1/)
+
+  // Range request on demo.mp4 -> 206 Partial Content
+  const rangeRes = await handleArtifactsRequest(
+    {
+      request: new Request('https://example.com/artifacts/20261213-100000-aa11bb/demo.mp4', {
+        headers: { ...authHeaders, range: 'bytes=0-9' },
+      }),
+      env,
+    },
+    () => store,
+    now,
+  )
+  assert.equal(rangeRes.status, 206)
+  assert.equal(rangeRes.headers.get('content-range'), `bytes 0-9/${videoBytes.byteLength}`)
+  assert.equal(rangeRes.headers.get('accept-ranges'), 'bytes')
+  assert.equal(await rangeRes.text(), '0123456789')
+
+  // Out-of-bounds Range -> 416
+  const badRangeRes = await handleArtifactsRequest(
+    {
+      request: new Request('https://example.com/artifacts/20261213-100000-aa11bb/demo.mp4', {
+        headers: { ...authHeaders, range: 'bytes=999-1005' },
+      }),
+      env,
+    },
+    () => store,
+    now,
+  )
+  assert.equal(badRangeRes.status, 416)
+
+  // ?download=1 sets Content-Disposition attachment, HEAD returns empty body
+  const dlRes = await handleArtifactsRequest(
+    {
+      request: new Request('https://example.com/artifacts/20261213-100001-cc22dd/report.pdf?download=1', {
+        method: 'HEAD',
+        headers: authHeaders,
+      }),
+      env,
+    },
+    () => store,
+    now,
+  )
+  assert.equal(dlRes.status, 200)
+  assert.match(dlRes.headers.get('content-disposition') || '', /attachment; filename="report\.pdf"/)
+  assert.equal(dlRes.headers.get('content-length'), '9')
+  assert.equal(await dlRes.text(), '')
+
+  // Expired artifact returns 404
+  const expRes = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/20261201-000000-expired/old.txt', { headers: authHeaders }), env },
+    () => store,
+    now,
+  )
+  assert.equal(expRes.status, 404)
+
+  // Path traversal rejected with 400
+  const travRes = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/20261213-100000-aa11bb/%2e%2e/manifest.json', { headers: authHeaders }), env },
+    () => store,
+    now,
+  )
+  assert.equal(travRes.status, 400)
+
+  // DELETE removes files from Blob & manifest
+  const delRes = await handleArtifactsRequest(
+    {
+      request: new Request('https://example.com/artifacts/20261213-100000-aa11bb', {
+        method: 'DELETE',
+        headers: authHeaders,
+      }),
+      env,
+    },
+    () => store,
+    now,
+  )
+  assert.equal(delRes.status, 200)
+  assert.deepEqual(await delRes.json(), { ok: true, id: '20261213-100000-aa11bb' })
+  assert.equal(data.has('artifacts/20261213-100000-aa11bb/index.html'), false)
+  assert.equal(data.has('artifacts/20261213-100000-aa11bb/demo.mp4'), false)
+
+  const afterDelGet = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/20261213-100000-aa11bb/', { headers: authHeaders }), env },
+    () => store,
+    now,
+  )
+  assert.equal(afterDelGet.status, 404)
+})

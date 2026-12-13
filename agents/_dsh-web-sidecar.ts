@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { startLocalGatewayProxy, type LocalGatewayProxy } from './_gateway-proxy.ts'
 import { makersMcpPermissionSource } from './_makers-mcp-permission.mjs'
 import { startLocalMcpBridge, type LocalMcpBridge } from './_mcp-bridge.ts'
+import { restoreDshHomeFromBlob, syncDshHomeToBlob } from './_session-sync.ts'
 
 const require = createRequire(import.meta.url)
 
@@ -18,6 +19,9 @@ export interface DshWebSidecar {
   mcp: LocalMcpBridge
   lastUsedAt: number
   context: any
+  updateContext(nextContext: any): void
+  scheduleSync(delayMs?: number): void
+  flushSync(): Promise<void>
   close(): Promise<void>
 }
 
@@ -297,7 +301,7 @@ async function writeProfilePatch(
     "  name: '@deepseek-ai/dsh-persona'",
     '  config:',
     '    text: >-',
-    '      You are a coding agent running on EdgeOne Makers. Use the mcp__edgeone__ tools for all file, command, and preview work. Never use local host filesystem or shell tools. Every Makers tool stays available. Permission modes only decide whether a call runs immediately or asks the user: Read Only auto-allows list and read; Workspace Write also auto-allows writes; Full access auto-allows commands and preview. If a tool needs a wider mode, call it normally — the user will be asked to approve. Inspect the workspace before editing, verify changes, and publish a preview when the project supports one.',
+    '      You are a coding agent running on EdgeOne Makers. Use the mcp__edgeone__ tools for all file, command, and preview work. Never use local host filesystem or shell tools. Every Makers tool stays available. Permission modes only decide whether a call runs immediately or asks the user: Read Only auto-allows list and read; Workspace Write also auto-allows writes; Full access auto-allows commands and preview. If a tool needs a wider mode, call it normally — the user will be asked to approve. Inspect the workspace before editing, verify changes, and publish a preview when the project supports one. For static files, reports, HTML, PDF, images, videos, or converted outputs, prefer mcp__edgeone__publish_artifact to save a persistent 7-day /artifacts/ link in EdgeOne Blob (max 23 MB per file); reserve mcp__edgeone__publish_preview for live Node/Vite dev servers.',
     '',
     '- id: makers-mcp-permission',
     '  name: ./makers-mcp-permission.mjs',
@@ -420,23 +424,86 @@ async function waitForReady(child: ChildProcess, port: number): Promise<void> {
 }
 
 async function startSidecar(context: any, conversationId: string): Promise<DshWebSidecar> {
+  const contextRef = { current: context }
   const [port, gateway, mcp] = await Promise.all([
     freePort(),
     startLocalGatewayProxy(context, conversationId),
-    startLocalMcpBridge(context, conversationId),
+    startLocalMcpBridge(() => contextRef.current, conversationId),
   ])
   const home = dshHomeFor(conversationId)
+  const workspacePath = join(home, 'workspace')
   const defaultModel = envString(context, 'AI_GATEWAY_MODEL') || DEFAULT_MAKERS_MODEL
   const deepseekApiKey = envString(context, 'DEEPSEEK_API_KEY')
   const deepseekBaseUrl = envString(context, 'DEEPSEEK_BASE_URL')
-  await mkdir(home, { recursive: true })
-  await restoreDshSettingsYaml(context, conversationId, home)
+  await mkdir(workspacePath, { recursive: true })
+  const restored = await restoreDshHomeFromBlob(context, home)
+  if (!restored.settingsRestored) {
+    await restoreDshSettingsYaml(context, conversationId, home)
+  }
   await ensureMakersDefaultModelSettings(home, defaultModel)
   await writeProfilePatch(home, {
     mcpUrl: mcp.url,
     gatewayBaseUrl: gateway.baseUrl,
     defaultModel,
   })
+  const fingerprints = restored.fingerprints
+
+  let syncTimer: ReturnType<typeof setTimeout> | undefined
+  let maxWaitTimer: ReturnType<typeof setTimeout> | undefined
+  let syncPending = false
+  let syncInFlight: Promise<void> | null = null
+  let closed = false
+
+  const clearSyncTimers = (): void => {
+    if (syncTimer) {
+      clearTimeout(syncTimer)
+      syncTimer = undefined
+    }
+    if (maxWaitTimer) {
+      clearTimeout(maxWaitTimer)
+      maxWaitTimer = undefined
+    }
+  }
+
+  const runSyncLoop = async (): Promise<void> => {
+    if (syncInFlight) return syncInFlight
+    syncInFlight = (async () => {
+      while (syncPending) {
+        syncPending = false
+        clearSyncTimers()
+        try {
+          await syncDshHomeToBlob(contextRef.current, home, fingerprints)
+        } catch (error) {
+          console.warn('[dsh-web] blob session sync failed:', error)
+        }
+      }
+    })().finally(() => {
+      syncInFlight = null
+    })
+    return syncInFlight
+  }
+
+  const scheduleSync = (delayMs = 3_500): void => {
+    if (closed) return
+    syncPending = true
+    if (syncTimer) clearTimeout(syncTimer)
+    syncTimer = setTimeout(() => {
+      void runSyncLoop()
+    }, Math.max(0, delayMs))
+    syncTimer.unref?.()
+    if (!maxWaitTimer) {
+      maxWaitTimer = setTimeout(() => {
+        void runSyncLoop()
+      }, 30_000)
+      maxWaitTimer.unref?.()
+    }
+  }
+
+  const flushSync = async (): Promise<void> => {
+    clearSyncTimers()
+    syncPending = true
+    await runSyncLoop()
+  }
 
   const dshBin = join(dirname(require.resolve('@deepseek-ai/dsh/package.json')), 'lib', 'bin.js')
   const child = spawn(process.execPath, [
@@ -462,10 +529,9 @@ async function startSidecar(context: any, conversationId: string): Promise<DshWe
   })
   try {
     await waitForReady(child, port)
-    const workspacePath = join(home, 'workspace')
-    await mkdir(workspacePath, { recursive: true })
     await callRpc(port, 'workspace.create', { path: workspacePath })
   } catch (error) {
+    clearSyncTimers()
     await Promise.allSettled([gateway.close(), mcp.close()])
     throw error
   }
@@ -479,19 +545,32 @@ async function startSidecar(context: any, conversationId: string): Promise<DshWe
     mcp,
     lastUsedAt: Date.now(),
     context,
+    updateContext(nextContext: any) {
+      sidecar.context = nextContext
+      contextRef.current = nextContext
+    },
+    scheduleSync,
+    flushSync,
     async close() {
-      await snapshotDshSettingsYaml(sidecar.context, conversationId, home)
+      closed = true
+      clearSyncTimers()
+      await snapshotDshSettingsYaml(contextRef.current, conversationId, home)
       child.kill('SIGTERM')
       await Promise.race([
         new Promise<void>(resolve => child.once('exit', () => resolve())),
         new Promise<void>(resolve => setTimeout(() => { child.kill('SIGKILL'); resolve() }, 3_000)),
       ])
+      await flushSync()
       await Promise.allSettled([gateway.close(), mcp.close()])
     },
   }
   child.once('exit', () => {
     const current = sidecars.get(conversationId)
     if (current) void current.then(value => { if (value === sidecar) sidecars.delete(conversationId) })
+    if (!closed) {
+      closed = true
+      void flushSync()
+    }
   })
   return sidecar
 }
@@ -519,7 +598,7 @@ export async function getDshWebSidecar(context: any): Promise<DshWebSidecar> {
   }
   const sidecar = await pending
   sidecar.lastUsedAt = Date.now()
-  sidecar.context = context
+  sidecar.updateContext(context)
   return sidecar
 }
 

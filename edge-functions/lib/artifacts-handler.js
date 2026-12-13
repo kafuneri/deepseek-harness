@@ -1,0 +1,642 @@
+/**
+ * Edge V8 handler for persistent artifact serving (/artifacts and /artifacts/<id>/<path>).
+ * Zero external or node:* dependencies so it runs natively inside EdgeOne Edge Functions
+ * and can be unit-tested directly in Node 24.
+ */
+
+const COOKIE_NAME = 'dsh_admin_session';
+const ALG = 'HS256';
+const SESSION_DERIVE_PREFIX = 'dsh-makers-session-v1:';
+const MANIFEST_KEY = 'manifest.json';
+
+const TOTAL_SOFT_QUOTA_BYTES = 300 * 1024 * 1024;
+const SESSIONS_SOFT_QUOTA_BYTES = 200 * 1024 * 1024;
+
+function utf8ToBytes(str) {
+  return new TextEncoder().encode(str);
+}
+
+function bytesToUtf8(bytes) {
+  return new TextDecoder().decode(bytes);
+}
+
+function b64urlToBytes(str) {
+  const pad = str.length % 4 === 0 ? '' : '='.repeat(4 - (str.length % 4));
+  const b64 = str.replace(/-/g, '+').replace(/_/g, '/') + pad;
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function bytesToHex(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
+  return out;
+}
+
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+function envStr(env, key) {
+  const val = env?.[key];
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+async function resolveSessionSecret(env) {
+  const explicit = envStr(env, 'ADMIN_SESSION_SECRET');
+  if (explicit) return explicit;
+  const password = envStr(env, 'ADMIN_PASSWORD');
+  if (!password) return '';
+  const digest = await crypto.subtle.digest('SHA-256', utf8ToBytes(`${SESSION_DERIVE_PREFIX}${password}`));
+  return bytesToHex(new Uint8Array(digest));
+}
+
+async function verifyAdminPassword(input, expected) {
+  if (typeof input !== 'string' || typeof expected !== 'string' || !input || !expected) return false;
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest('SHA-256', utf8ToBytes(input)),
+    crypto.subtle.digest('SHA-256', utf8ToBytes(expected)),
+  ]);
+  return timingSafeEqual(new Uint8Array(a), new Uint8Array(b));
+}
+
+async function verifySessionJwt(token, secret, nowSec) {
+  if (!secret) throw new Error('session secret missing');
+  if (typeof token !== 'string' || !token) throw new Error('token missing');
+
+  const parts = token.split('.');
+  if (parts.length !== 3) throw new Error('malformed token');
+  const [headerB64, payloadB64, sigB64] = parts;
+
+  let header;
+  try {
+    header = JSON.parse(bytesToUtf8(b64urlToBytes(headerB64)));
+  } catch {
+    throw new Error('header not json');
+  }
+  if (header?.alg !== ALG) throw new Error('unsupported alg');
+
+  const key = await crypto.subtle.importKey(
+    'raw',
+    utf8ToBytes(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify'],
+  );
+  const expected = new Uint8Array(
+    await crypto.subtle.sign('HMAC', key, utf8ToBytes(`${headerB64}.${payloadB64}`)),
+  );
+  const actual = b64urlToBytes(sigB64);
+  if (!timingSafeEqual(expected, actual)) throw new Error('signature mismatch');
+
+  let payload;
+  try {
+    payload = JSON.parse(bytesToUtf8(b64urlToBytes(payloadB64)));
+  } catch {
+    throw new Error('payload not json');
+  }
+  if (payload?.sub !== 'admin') throw new Error('invalid subject');
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) throw new Error('expired');
+  return payload;
+}
+
+function readCookie(headers, key) {
+  const raw = headers.get('cookie');
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === key) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+
+function readBearerToken(headers) {
+  const auth = headers.get('authorization');
+  if (!auth) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
+  return match ? match[1].trim() : null;
+}
+
+export async function isArtifactRequestAuthenticated(request, env, nowMs = Date.now()) {
+  const adminPassword = envStr(env, 'ADMIN_PASSWORD');
+  if (!adminPassword) return false;
+  const secret = await resolveSessionSecret(env);
+  if (!secret) return false;
+  const nowSec = Math.floor(nowMs / 1000);
+
+  const cookieToken = readCookie(request.headers, COOKIE_NAME);
+  if (cookieToken) {
+    try {
+      await verifySessionJwt(cookieToken, secret, nowSec);
+      return true;
+    } catch {
+      // Fall through to Bearer token check
+    }
+  }
+
+  const bearer = readBearerToken(request.headers);
+  if (bearer) {
+    if (await verifyAdminPassword(bearer, adminPassword)) return true;
+    try {
+      await verifySessionJwt(bearer, secret, nowSec);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function encodePathSegments(relPath) {
+  return relPath.split('/').map(seg => encodeURIComponent(seg)).join('/');
+}
+
+function formatBytes(bytes) {
+  const value = Math.max(0, Number(bytes) || 0);
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatRemainingTtl(expiresAt, now) {
+  const ms = Math.max(0, expiresAt - now);
+  const hours = Math.floor(ms / (60 * 60 * 1000));
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  if (days > 0) return `${days}d ${remHours}h`;
+  return `${hours}h`;
+}
+
+function parseArtifactUrl(pathname) {
+  if (pathname === '/artifacts' || pathname === '/artifacts/') {
+    return { kind: 'list' };
+  }
+  if (!pathname.startsWith('/artifacts/')) {
+    return { kind: 'invalid' };
+  }
+
+  const rest = pathname.slice('/artifacts/'.length);
+  const hasTrailingSlash = rest.endsWith('/');
+  const stripped = hasTrailingSlash ? rest.slice(0, -1) : rest;
+  if (!stripped || stripped.includes('\0') || stripped.includes('\\')) {
+    return { kind: 'invalid' };
+  }
+
+  const rawParts = stripped.split('/');
+  const parts = [];
+  for (const part of rawParts) {
+    if (!part) return { kind: 'invalid' };
+    let decoded;
+    try {
+      decoded = decodeURIComponent(part);
+    } catch {
+      return { kind: 'invalid' };
+    }
+    if (!decoded || decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\') || decoded.includes('\0')) {
+      return { kind: 'invalid' };
+    }
+    parts.push(decoded);
+  }
+
+  const id = parts[0];
+  if (!/^[a-zA-Z0-9_-]{4,80}$/.test(id)) {
+    return { kind: 'invalid' };
+  }
+
+  if (parts.length === 1) {
+    return { kind: 'bundle', id, hasTrailingSlash };
+  }
+  return { kind: 'file', id, relPath: parts.slice(1).join('/') };
+}
+
+function normalizeManifestForRead(raw) {
+  const root = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const sessions = root.sessions && typeof root.sessions === 'object' ? root.sessions : {};
+  const state = root.state && typeof root.state === 'object' ? root.state : {};
+  const artifacts = root.artifacts && typeof root.artifacts === 'object' ? root.artifacts : {};
+  return {
+    version: 1,
+    updatedAt: Number(root.updatedAt) || 0,
+    sessions,
+    state,
+    artifacts,
+  };
+}
+
+function computeQuota(manifest) {
+  let sessionsBytes = 0;
+  for (const entry of Object.values(manifest.sessions)) {
+    sessionsBytes += Math.max(0, Number(entry?.bytes) || 0);
+  }
+  let stateBytes = 0;
+  for (const entry of Object.values(manifest.state)) {
+    stateBytes += Math.max(0, Number(entry?.bytes) || 0);
+  }
+  let artifactsBytes = 0;
+  for (const entry of Object.values(manifest.artifacts)) {
+    artifactsBytes += Math.max(0, Number(entry?.totalBytes) || 0);
+  }
+  const sessionsTotalBytes = sessionsBytes + stateBytes;
+  const totalBytes = sessionsTotalBytes + artifactsBytes;
+  const artifactCapBytes = Math.max(0, TOTAL_SOFT_QUOTA_BYTES - sessionsTotalBytes);
+  return {
+    sessionsBytes,
+    stateBytes,
+    sessionsTotalBytes,
+    artifactsBytes,
+    totalBytes,
+    artifactCapBytes,
+    totalQuotaBytes: TOTAL_SOFT_QUOTA_BYTES,
+    sessionsQuotaBytes: SESSIONS_SOFT_QUOTA_BYTES,
+  };
+}
+
+function buildAttachmentDisposition(relPath) {
+  const filename = relPath.split('/').pop() || 'artifact';
+  const asciiFallback = filename.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
+  const encoded = encodeURIComponent(filename);
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+}
+
+function parseByteRange(rangeHeader, totalLength) {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(String(rangeHeader || '').trim());
+  if (!match) return { invalid: true };
+  const [, startRaw, endRaw] = match;
+  if (startRaw === '' && endRaw === '') return { invalid: true };
+
+  if (startRaw === '') {
+    const suffix = Number.parseInt(endRaw, 10);
+    if (!Number.isFinite(suffix) || suffix <= 0) return { invalid: true };
+    const start = Math.max(0, totalLength - suffix);
+    const end = totalLength - 1;
+    return start <= end ? { start, end } : { invalid: true };
+  }
+
+  const start = Number.parseInt(startRaw, 10);
+  if (!Number.isFinite(start) || start < 0 || start >= totalLength) {
+    return { invalid: true };
+  }
+  const end = endRaw === ''
+    ? totalLength - 1
+    : Math.min(totalLength - 1, Number.parseInt(endRaw, 10));
+  if (!Number.isFinite(end) || end < start) {
+    return { invalid: true };
+  }
+  return { start, end };
+}
+
+async function serveBlobFile(store, fileEntry, relPath, request, method, download) {
+  const ab = await store.get(fileEntry.blobKey, { type: 'arrayBuffer', consistency: 'strong' });
+  if (!ab) {
+    return jsonResponse({ error: 'not_found', message: 'Artifact blob object missing' }, 404);
+  }
+
+  const totalLength = ab.byteLength;
+  const headers = {
+    'Content-Type': fileEntry.contentType || 'application/octet-stream',
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'private, max-age=300',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  if (download) {
+    headers['Content-Disposition'] = buildAttachmentDisposition(relPath);
+  }
+
+  const rangeHeader = request.headers.get('range');
+  if (rangeHeader && totalLength > 0) {
+    const parsed = parseByteRange(rangeHeader, totalLength);
+    if (parsed.invalid) {
+      return new Response(null, {
+        status: 416,
+        headers: {
+          ...headers,
+          'Content-Range': `bytes */${totalLength}`,
+        },
+      });
+    }
+    const { start, end } = parsed;
+    const chunkLen = end - start + 1;
+    return new Response(method === 'HEAD' ? null : ab.slice(start, end + 1), {
+      status: 206,
+      headers: {
+        ...headers,
+        'Content-Range': `bytes ${start}-${end}/${totalLength}`,
+        'Content-Length': String(chunkLen),
+      },
+    });
+  }
+
+  return new Response(method === 'HEAD' ? null : ab, {
+    status: 200,
+    headers: {
+      ...headers,
+      'Content-Length': String(totalLength),
+    },
+  });
+}
+
+function sharedShellStyles() {
+  return `<style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f6fa; --card: #ffffff; --border: #e3e8f0; --text: #181c25;
+      --muted: #64748b; --accent: #3b63f6; --accent-soft: rgba(59,99,246,.12);
+      --ok: #16a34a; --danger: #dc2626;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0e1117; --card: #161b22; --border: #2a313c; --text: #e6edf3;
+        --muted: #8b949e; --accent: #587bff; --accent-soft: rgba(88,123,255,.15);
+        --ok: #4ade80; --danger: #f87171;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 28px 18px 48px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); }
+    .wrap { max-width: 920px; margin: 0 auto; }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+    h1 { margin: 0; font-size: 22px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; margin-bottom: 14px; }
+    .bar { height: 10px; border-radius: 999px; background: var(--border); overflow: hidden; display: flex; margin: 10px 0 8px; }
+    .bar-sess { background: var(--accent); }
+    .bar-art { background: #10b981; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer; text-decoration: none; }
+    .btn:hover { border-color: var(--accent); text-decoration: none; }
+    .btn-danger { color: var(--danger); }
+    .files { list-style: none; padding: 0; margin: 10px 0 0; }
+    .files li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13.5px; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  </style>`;
+}
+
+function renderDashboardHtml(quota, activeArtifacts, now) {
+  const sessPct = Math.min(100, (quota.sessionsTotalBytes / quota.totalQuotaBytes) * 100).toFixed(2);
+  const artPct = Math.min(100 - Number(sessPct), (quota.artifactsBytes / quota.totalQuotaBytes) * 100).toFixed(2);
+
+  const cardsHtml = activeArtifacts.length === 0
+    ? '<div class="card"><p class="muted" style="margin:0">暂无活跃产物（所有产物默认保留 7 天自动清理）。</p></div>'
+    : activeArtifacts.map(item => {
+        const files = Array.isArray(item.files) ? item.files : [];
+        const entryHref = item.entry
+          ? `/artifacts/${encodeURIComponent(item.id)}/${encodePathSegments(item.entry)}`
+          : `/artifacts/${encodeURIComponent(item.id)}/`;
+        const fileRows = files.map(file => {
+          const href = `/artifacts/${encodeURIComponent(item.id)}/${encodePathSegments(file.relPath)}`;
+          return `<li>
+            <span><a href="${href}">${escapeHtml(file.relPath)}</a> <span class="muted">(${formatBytes(file.bytes)})</span></span>
+            <span><a class="btn" href="${href}?download=1">下载</a></span>
+          </li>`;
+        }).join('');
+        return `<section class="card" data-id="${escapeHtml(item.id)}">
+          <div class="row">
+            <div>
+              <strong><a href="${entryHref}">${escapeHtml(item.title || item.id)}</a></strong>
+              <div class="muted" style="margin-top:3px">ID: ${escapeHtml(item.id)} · ${formatBytes(item.totalBytes)} · 剩余 ${formatRemainingTtl(item.expiresAt, now)}</div>
+            </div>
+            <div style="display:flex;gap:8px">
+              <a class="btn" href="${entryHref}">打开</a>
+              <button class="btn btn-danger" type="button" onclick="delArtifact('${escapeHtml(item.id)}')">删除</button>
+            </div>
+          </div>
+          <ul class="files">${fileRows}</ul>
+        </section>`;
+      }).join('');
+
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Artifacts - DeepSeek Harness</title>
+  ${sharedShellStyles()}
+</head>
+<body>
+  <main class="wrap">
+    <div class="top">
+      <div>
+        <h1>持久化产物仓库 <span class="pill">7 天有效期</span></h1>
+        <div class="muted" style="margin-top:4px">dsh-storage 统一配额：对话上限 200 MB + 产物动态余量，合计软上限 300 MB</div>
+      </div>
+      <a class="btn" href="/">返回工作台</a>
+    </div>
+    <section class="card">
+      <div class="row">
+        <strong>总用量 ${formatBytes(quota.totalBytes)} / 300.00 MB</strong>
+        <span class="muted">对话/状态 ${formatBytes(quota.sessionsTotalBytes)} · 产物 ${formatBytes(quota.artifactsBytes)}（当前上限 ${formatBytes(quota.artifactCapBytes)}）</span>
+      </div>
+      <div class="bar">
+        <div class="bar-sess" style="width:${sessPct}%"></div>
+        <div class="bar-art" style="width:${artPct}%"></div>
+      </div>
+    </section>
+    ${cardsHtml}
+  </main>
+  <script>
+    async function delArtifact(id) {
+      if (!confirm('确认从 Blob 删除产物 ' + id + '？')) return;
+      const res = await fetch('/artifacts/' + encodeURIComponent(id), { method: 'DELETE' });
+      if (res.ok) location.reload();
+      else alert('删除失败: HTTP ' + res.status);
+    }
+  </script>
+</body>
+</html>`;
+}
+
+function renderBundleIndexHtml(entry, now) {
+  const files = Array.isArray(entry.files) ? entry.files : [];
+  const fileRows = files.map(file => {
+    const href = encodePathSegments(file.relPath);
+    return `<li>
+      <span><a href="${href}">${escapeHtml(file.relPath)}</a> <span class="muted">(${formatBytes(file.bytes)} · ${escapeHtml(file.contentType || 'application/octet-stream')})</span></span>
+      <span style="display:flex;gap:8px">
+        <a class="btn" href="${href}">查看</a>
+        <a class="btn" href="${href}?download=1">下载</a>
+      </span>
+    </li>`;
+  }).join('');
+
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(entry.title || entry.id)} - Artifacts</title>
+  ${sharedShellStyles()}
+</head>
+<body>
+  <main class="wrap">
+    <div class="top">
+      <div>
+        <h1>${escapeHtml(entry.title || entry.id)} <span class="pill">剩余 ${formatRemainingTtl(entry.expiresAt, now)}</span></h1>
+        <div class="muted" style="margin-top:4px">共 ${files.length} 个文件 · 总大小 ${formatBytes(entry.totalBytes)} · 过期时间 ${escapeHtml(new Date(entry.expiresAt).toISOString())}</div>
+      </div>
+      <div style="display:flex;gap:8px">
+        <a class="btn" href="/artifacts/">所有产物</a>
+        <a class="btn" href="/">返回工作台</a>
+      </div>
+    </div>
+    <section class="card">
+      <ul class="files" style="margin-top:0">${fileRows}</ul>
+    </section>
+  </main>
+</body>
+</html>`;
+}
+
+export async function handleArtifactsRequest(context, getBlobStore, now = Date.now()) {
+  const request = context.request;
+  const env = context.env || {};
+
+  if (!envStr(env, 'ADMIN_PASSWORD')) {
+    return jsonResponse({ error: 'auth_not_configured', message: 'ADMIN_PASSWORD is not configured' }, 503);
+  }
+  if (!await isArtifactRequestAuthenticated(request, env, now)) {
+    return jsonResponse({ error: 'unauthorized', reason: 'authentication required' }, 401);
+  }
+
+  const method = (request.method || 'GET').toUpperCase();
+  if (!['GET', 'HEAD', 'DELETE'].includes(method)) {
+    return jsonResponse({ error: 'method_not_allowed' }, 405);
+  }
+
+  const url = new URL(request.url);
+  const route = parseArtifactUrl(url.pathname);
+  if (route.kind === 'invalid') {
+    return jsonResponse({ error: 'bad_request', message: 'Invalid artifact path' }, 400);
+  }
+
+  if (route.kind === 'bundle' && (method === 'GET' || method === 'HEAD') && !route.hasTrailingSlash) {
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: `/artifacts/${encodeURIComponent(route.id)}/${url.search}`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  let store;
+  try {
+    store = await getBlobStore();
+  } catch (error) {
+    return jsonResponse(
+      { error: 'blob_unavailable', message: error instanceof Error ? error.message : String(error) },
+      502,
+    );
+  }
+
+  const rawManifest = await store.get(MANIFEST_KEY, { type: 'json', consistency: 'strong' });
+  const manifest = normalizeManifestForRead(rawManifest);
+
+  if (route.kind === 'list') {
+    if (method !== 'GET' && method !== 'HEAD') {
+      return jsonResponse({ error: 'method_not_allowed' }, 405);
+    }
+    const quota = computeQuota(manifest);
+    const active = Object.values(manifest.artifacts)
+      .filter(item => item && Number(item.expiresAt) > now)
+      .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+
+    const wantsJson = url.searchParams.get('format') === 'json'
+      || (request.headers.get('accept') || '').toLowerCase().includes('application/json');
+    if (wantsJson) {
+      return new Response(method === 'HEAD' ? null : JSON.stringify({ quota, artifacts: active }), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
+    const html = renderDashboardHtml(quota, active, now);
+    return new Response(method === 'HEAD' ? null : html, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  const entry = manifest.artifacts[route.id];
+  if (!entry) {
+    return jsonResponse({ error: 'not_found', message: 'Artifact not found' }, 404);
+  }
+
+  if (route.kind === 'bundle' && method === 'DELETE') {
+    const files = Array.isArray(entry.files) ? entry.files : [];
+    await Promise.allSettled(files.map(file => store.delete(file.blobKey)));
+    delete manifest.artifacts[route.id];
+    manifest.updatedAt = now;
+    await store.setJSON(MANIFEST_KEY, manifest, { cacheControl: 'no-store' });
+    return jsonResponse({ ok: true, id: route.id }, 200);
+  }
+
+  if (method !== 'GET' && method !== 'HEAD') {
+    return jsonResponse({ error: 'method_not_allowed' }, 405);
+  }
+
+  if (Number(entry.expiresAt) <= now) {
+    return jsonResponse({ error: 'not_found', message: 'Artifact expired' }, 404);
+  }
+
+  const files = Array.isArray(entry.files) ? entry.files : [];
+  const download = url.searchParams.get('download') === '1' || url.searchParams.get('download') === 'true';
+
+  if (route.kind === 'bundle') {
+    const indexFile = files.find(f => f.relPath === 'index.html');
+    if (indexFile) {
+      return serveBlobFile(store, indexFile, 'index.html', request, method, download);
+    }
+    const html = renderBundleIndexHtml(entry, now);
+    return new Response(method === 'HEAD' ? null : html, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'private, max-age=300',
+      },
+    });
+  }
+
+  const targetFile = files.find(f => f.relPath === route.relPath);
+  if (!targetFile) {
+    return jsonResponse({ error: 'not_found', message: 'File not found in artifact bundle' }, 404);
+  }
+  return serveBlobFile(store, targetFile, route.relPath, request, method, download);
+}

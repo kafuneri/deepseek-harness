@@ -27,6 +27,7 @@ function requestSearch(context: any, incomingUrl: URL): string {
 function eventStream(context: any, kind: 'mux' | 'host'): Response {
   const encoder = new TextEncoder()
   let socket: WebSocket | undefined
+  let sidecar: DshWebSidecar | undefined
   const signal = context.request?.signal as AbortSignal | undefined
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -47,7 +48,7 @@ function eventStream(context: any, kind: 'mux' | 'host'): Response {
         try { controller.close() } catch { /* already cancelled */ }
       }
       try {
-        const sidecar = await getDshWebSidecar(context)
+        sidecar = await getDshWebSidecar(context)
         const path = kind === 'mux' ? '/api/events.mux' : '/api/events.host'
         socket = new WebSocket(`ws://127.0.0.1:${String(sidecar.port)}${path}`, {
           headers: { origin: `http://127.0.0.1:${String(sidecar.port)}` },
@@ -60,11 +61,13 @@ function eventStream(context: any, kind: 'mux' | 'host'): Response {
           try { controller.enqueue(encoder.encode(': connected\n\n')) } catch { close() }
         })
         socket.on('message', data => {
+          if (kind === 'mux') sidecar?.scheduleSync(3_500)
           try { controller.enqueue(encoder.encode(`data: ${data.toString()}\n\n`)) } catch { close() }
         })
         socket.once('error', streamError)
         socket.once('close', () => {
           signal?.removeEventListener('abort', close)
+          if (kind === 'mux') sidecar?.scheduleSync(500)
           try { controller.close() } catch { /* already cancelled */ }
         })
       } catch (error) {
@@ -72,6 +75,7 @@ function eventStream(context: any, kind: 'mux' | 'host'): Response {
       }
     },
     cancel() {
+      if (kind === 'mux') sidecar?.scheduleSync(500)
       if (socket?.readyState === WebSocket.CONNECTING || socket?.readyState === WebSocket.OPEN) socket.close()
     },
   })
@@ -147,6 +151,19 @@ const SETTINGS_WRITE_PATHS = new Set([
   '/api/settings.mutate',
 ])
 
+const SESSION_MUTATING_PATHS = new Set([
+  ...SETTINGS_WRITE_PATHS,
+  '/api/session.create',
+  '/api/session.rename',
+  '/api/session.fork',
+  '/api/session.cancel',
+  '/api/workspace.archiveSession',
+  '/api/workspace.insertSessionBefore',
+  '/api/workspace.rename',
+  '/api/messageFeedback/put',
+  '/api/messageFeedback/delete',
+])
+
 function settingsWriteSucceeded(bytes: Uint8Array): boolean {
   try {
     const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { result?: { ok?: boolean } }
@@ -169,6 +186,7 @@ async function snapshotSettingsAfterWrite(
   if (upstream.ok && settingsWriteSucceeded(bytes)) {
     try {
       await snapshotDshSettingsYaml(context, sidecar.conversationId, sidecar.home)
+      sidecar.scheduleSync(800)
     } catch (error) {
       console.warn('[dsh-web] settings snapshot failed:', error)
     }
@@ -214,6 +232,9 @@ async function proxy(context: any): Promise<Response> {
   }
   const settingsResponse = await snapshotSettingsAfterWrite(context, sidecar, path, upstream, headers)
   if (settingsResponse) return settingsResponse
+  if (upstream.ok && SESSION_MUTATING_PATHS.has(path)) {
+    sidecar.scheduleSync(800)
+  }
   return new Response(upstream.body, { status: upstream.status, headers })
 }
 

@@ -39,7 +39,7 @@
   * Python 缺失：`pypdf`、`pdfplumber`、`reportlab`、`weasyprint`、`markdown`
 * **开发必记避坑点**：
   1. **Playwright 路径**：默认路径不可用，**必须显式传 `executable_path="/usr/bin/chromium"`**。
-  2. **`matplotlib` 中文**：直接写字体名会因为 `.ttc` 集合字体回退成 `DejaVu Sans` 出现豆腐块，**必须用 `FontProperties(fname="/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")` 直接绑定文件**。
+  2. **`matplotlib` 中文**：直接写字体名或直接 `addfont` 集合字体 `.ttc` 可能只注册到第一个字面（`Noto Sans CJK JP`）甚至回退成 `DejaVu Sans` 出现豆腐块；**推荐用 `fontTools.ttLib.TTCollection` 从 `/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc` 提取 SC 字面（或 `FontProperties(fname=...)` 指定已提取的单体 TTF）**，确保中文标题/图例严格按简体字形渲染。
   3. **Sandbox 免费额度红线（防挂死烧光）**：
      * 免费版每月 `10 万 GB-s` 内存时长 + **`1.8 万 vCPU-s`** CPU 时间（按当前 3 vCPU 约合 **1.67 小时/月**，官方默认按 2 核约 **2.5 小时/月**）。
      * **一次性工具请求务必使用独立临时 `conversation_id`，任务返回前显式调用 `kill()` 销毁沙箱**，绝不让临时沙箱挂满默认 300s 超时。
@@ -54,6 +54,10 @@
   * `/etc/openclash/custom/openclash_custom_rules.list` 增加 `tencentags.com` 与 `edgeone.link` 直连规则，解决局域网访问 AGS 沙箱预览域名被误分流海外导致 `SSL_ERROR_SYSCALL` 问题。
 * [x] **整站个人鉴权保护**
   * `middleware.js`（Edge V8 Web Crypto）+ `agents/_auth.ts`（Node 双重校验），通过 `ADMIN_PASSWORD` 与 `ADMIN_SESSION_SECRET` 控制访问；同时支持浏览器 HttpOnly Cookie 登录与 `Authorization: Bearer` 远程 API 调用（供 `agy` 使用）。
+* [x] **EO Blob 统一存储（`dsh-storage`：对话持久化 + 7 天产物直链 `/artifacts/...`）**
+  * **共享配额**：总软上限 **300 MB**（无额外 280 MB 缓冲线），其中对话与工作区状态软上限 **200 MB**（单会话 8 MB、LRU 自动淘汰），产物区动态上限 **`300 MB - 对话已用`**（单文件上限 **23 MB**，全部统一 **7 天**自动过期、超限按最早创建时间 FIFO 淘汰）。
+  * **跨设备对话同步**：前端固定单人工作区 `conversation_id = "dsh-admin-workspace"`；sidecar 启动时从 Blob 恢复 `$DSH_HOME`（`sessions/**/*.jsonl.zstd`、`storages/*.json`、`settings.yaml`），对话流式消息防抖 + 最大 30s 检查点 + 退出前 `flushSync` 增量同步回 Blob。
+  * **沙箱产物持久化**：MCP 工具 `mcp__edgeone__publish_artifact` 支持沙箱 `curl PUT` 预签名直传（或兜底写入），通过鉴权保护的 Edge Function（`edge-functions/artifacts/`）提供 `/artifacts/` 看板、目录入口页与字节 `Range` 断点播放/下载，彻底解决 300s 沙箱回收导致裂图与链接失效问题。
 
 ---
 
@@ -96,5 +100,4 @@
 
 ## 五、后续增强项（待确认后推进）
 
-* [ ] **对话记录云端持久化**：接入 EdgeOne Blob 快照恢复 `$DSH_HOME` 会话记录（配合固定管理员 `conversation_id`），避免 300s 容器回收丢失历史对话。
 * [ ] **顶栏外壳上线**：编写外壳页 `index.html` + `dsh.html` + 4 个轻前端工具面板，修改 `scripts/prepare-dsh-web.mjs` 配合输出并同步更新 `tests/dsh-web.test.ts`。

@@ -421,6 +421,14 @@ async function parseSubmittedPassword(request) {
   }
 }
 
+function isArtifactPath(path) {
+  return path === '/artifacts' || path.startsWith('/artifacts/');
+}
+
+function acceptsHtml(request) {
+  return (request.headers.get('accept') || '').toLowerCase().includes('text/html');
+}
+
 export async function middleware(context) {
   const request = context.request;
   const env = context.env || {};
@@ -451,7 +459,12 @@ export async function middleware(context) {
   }
 
   if (!adminPassword) {
-    if (path === '/' || path === '/index.html' || (path === '/_auth/login' && method === 'GET')) {
+    if (
+      path === '/'
+      || path === '/index.html'
+      || (path === '/_auth/login' && method === 'GET')
+      || (method === 'GET' && isArtifactPath(path) && acceptsHtml(request))
+    ) {
       return notConfiguredPageResponse();
     }
     return jsonResponse(
@@ -494,6 +507,9 @@ export async function middleware(context) {
   }
 
   if (authenticated) return context.next();
+  if (method === 'GET' && isArtifactPath(path) && acceptsHtml(request)) {
+    return loginPageResponse();
+  }
   return jsonResponse({ error: 'unauthorized', reason: 'authentication required' }, 401);
 }
 
@@ -507,5 +523,7 @@ export const config = {
     '/stop',
     '/stop/:path*',
     '/toolbox/:path*',
+    '/artifacts',
+    '/artifacts/:path*',
   ],
 };

@@ -42,13 +42,15 @@ function extractCookieValue(setCookie: string | null, name: string): string {
   return first.slice(idx + 1).trim()
 }
 
-test('middleware matcher covers root, auth endpoints, DSH APIs, stop, and future toolbox routes', () => {
+test('middleware matcher covers root, auth endpoints, DSH APIs, stop, artifacts, and future toolbox routes', () => {
   assert.ok(middlewareConfig.matcher.includes('/'))
   assert.ok(middlewareConfig.matcher.includes('/index.html'))
   assert.ok(middlewareConfig.matcher.includes('/_auth/:path*'))
   assert.ok(middlewareConfig.matcher.includes('/api/:path*'))
   assert.ok(middlewareConfig.matcher.includes('/stop'))
   assert.ok(middlewareConfig.matcher.includes('/toolbox/:path*'))
+  assert.ok(middlewareConfig.matcher.includes('/artifacts'))
+  assert.ok(middlewareConfig.matcher.includes('/artifacts/:path*'))
 })
 
 test('fail-closed: refuses access with 503 when ADMIN_PASSWORD is not configured', async () => {
@@ -231,4 +233,52 @@ test('Bearer ADMIN_PASSWORD works for remote agy API calls and logout clears coo
   assert.equal(getLogout.status, 302)
   assert.equal(getLogout.headers.get('location'), '/')
   assert.match(getLogout.headers.get('set-cookie') || '', /Max-Age=0/)
+})
+
+test('artifact routes follow site-wide auth and show login HTML for unauthenticated browsers', async () => {
+  const env = { ADMIN_PASSWORD: 'my-secret-password', ADMIN_SESSION_SECRET: 'sess-secret' }
+
+  const unconfiguredBrowser = makeContext('https://example.com/artifacts', {
+    headers: { accept: 'text/html' },
+    env: {},
+  })
+  const unconfiguredRes = await middleware(unconfiguredBrowser)
+  assert.equal(unconfiguredRes.status, 503)
+  assert.equal(unconfiguredBrowser.nextCalled, false)
+  assert.match(await unconfiguredRes.text(), /ADMIN_PASSWORD/)
+
+  const anonBrowserCtx = makeContext('https://example.com/artifacts/20261213-abc/index.html', {
+    headers: { accept: 'text/html,application/xhtml+xml' },
+    env,
+  })
+  const anonBrowserRes = await middleware(anonBrowserCtx)
+  assert.equal(anonBrowserRes.status, 200)
+  assert.equal(anonBrowserCtx.nextCalled, false)
+  assert.match(await anonBrowserRes.text(), /\/_auth\/login/)
+
+  const anonApiCtx = makeContext('https://example.com/artifacts/20261213-abc/index.html', {
+    headers: { accept: 'application/json' },
+    env,
+  })
+  const anonApiRes = await middleware(anonApiCtx)
+  assert.equal(anonApiRes.status, 401)
+  assert.equal(anonApiCtx.nextCalled, false)
+
+  const secret = await resolveSessionSecret(env)
+  const jwt = await signSessionJwt(secret, 3600)
+  const cookieCtx = makeContext('https://example.com/artifacts', {
+    headers: { cookie: `${COOKIE_NAME}=${jwt}`, accept: 'text/html' },
+    env,
+  })
+  const cookieRes = await middleware(cookieCtx)
+  assert.equal(cookieRes.status, 200)
+  assert.equal(cookieCtx.nextCalled, true)
+
+  const bearerCtx = makeContext('https://example.com/artifacts/20261213-abc/index.html', {
+    headers: { authorization: 'Bearer my-secret-password' },
+    env,
+  })
+  const bearerRes = await middleware(bearerCtx)
+  assert.equal(bearerRes.status, 200)
+  assert.equal(bearerCtx.nextCalled, true)
 })

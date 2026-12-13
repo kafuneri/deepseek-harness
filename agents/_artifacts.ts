@@ -1,0 +1,416 @@
+import { randomBytes } from 'node:crypto'
+import { readHeader } from './_auth.ts'
+import {
+  ARTIFACT_TTL_MS,
+  enforceQuota,
+  loadManifest,
+  resolveBlobStore,
+  saveManifest,
+  SINGLE_ARTIFACT_FILE_MAX_BYTES,
+  toArrayBuffer,
+  type ArtifactFileEntry,
+  type ArtifactManifestEntry,
+  type BlobStoreLike,
+  type QuotaStats,
+} from './_blob-store.ts'
+import { ensureWorkspace, normalizeWorkspacePath } from './_workspace.ts'
+
+export const MAX_ARTIFACT_FILES = 40
+
+const IGNORED_PATH_SEGMENTS = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'build',
+  '__pycache__',
+  '.cache',
+  'preview',
+  '.DS_Store',
+])
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.pdf': 'application/pdf',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.zip': 'application/zip',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+}
+
+export interface PublishArtifactInput {
+  path?: string
+  paths?: string[]
+  entry?: string
+  title?: string
+}
+
+export interface PublishedArtifactFile {
+  path: string
+  bytes: number
+  contentType: string
+  url: string
+}
+
+export interface PublishArtifactResult {
+  ok: true
+  id: string
+  url: string
+  indexUrl: string
+  path: string
+  expiresAt: string
+  ttlDays: number
+  totalBytes: number
+  files: PublishedArtifactFile[]
+  quota: QuotaStats
+}
+
+interface DiscoveredFile {
+  relPath: string
+  bytes: number
+}
+
+export function guessContentType(filePath: string): string {
+  const base = filePath.split('/').pop() || ''
+  const dot = base.lastIndexOf('.')
+  if (dot < 0) return 'application/octet-stream'
+  const ext = base.slice(dot).toLowerCase()
+  return MIME_BY_EXT[ext] ?? 'application/octet-stream'
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase()
+  return (
+    lower === 'local'
+    || lower === 'localhost'
+    || lower === '127.0.0.1'
+    || lower === '0.0.0.0'
+    || lower === '::1'
+    || lower === '[::1]'
+  )
+}
+
+function parsePublicOrigin(candidate: string | null | undefined): string | undefined {
+  if (!candidate || typeof candidate !== 'string') return undefined
+  try {
+    const parsed = new URL(candidate.trim())
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined
+    if (isLoopbackHost(parsed.hostname)) return undefined
+    return parsed.origin
+  } catch {
+    return undefined
+  }
+}
+
+export function requestOrigin(context: any): string | undefined {
+  const headers = context?.request?.headers
+  const forwardedHost = readHeader(headers, 'x-forwarded-host')?.split(',')[0]?.trim()
+  if (forwardedHost) {
+    const forwardedProto = readHeader(headers, 'x-forwarded-proto')?.split(',')[0]?.trim() || 'https'
+    const proto = forwardedProto === 'http' ? 'http' : 'https'
+    const origin = parsePublicOrigin(`${proto}://${forwardedHost}`)
+    if (origin) return origin
+  }
+
+  const originHeader = parsePublicOrigin(readHeader(headers, 'origin'))
+  if (originHeader) return originHeader
+
+  const hostHeader = readHeader(headers, 'host')?.split(',')[0]?.trim()
+  if (hostHeader) {
+    const origin = parsePublicOrigin(`https://${hostHeader}`)
+    if (origin) return origin
+  }
+
+  const refererOrigin = parsePublicOrigin(readHeader(headers, 'referer'))
+  if (refererOrigin) return refererOrigin
+
+  if (typeof context?.request?.url === 'string') {
+    const reqOrigin = parsePublicOrigin(context.request.url)
+    if (reqOrigin) return reqOrigin
+  }
+
+  return undefined
+}
+
+export function generateArtifactId(now = Date.now()): string {
+  const d = new Date(now)
+  const y = String(d.getUTCFullYear())
+  const mo = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const da = String(d.getUTCDate()).padStart(2, '0')
+  const h = String(d.getUTCHours()).padStart(2, '0')
+  const mi = String(d.getUTCMinutes()).padStart(2, '0')
+  const s = String(d.getUTCSeconds()).padStart(2, '0')
+  const rand = randomBytes(3).toString('hex')
+  return `${y}${mo}${da}-${h}${mi}${s}-${rand}`
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`
+}
+
+function encodePathSegments(relPath: string): string {
+  return relPath.split('/').map(seg => encodeURIComponent(seg)).join('/')
+}
+
+function normalizeArtifactTarget(raw: string): string | null {
+  const trimmed = raw.trim().replaceAll('\\', '/').replace(/\/+$/, '')
+  if (!trimmed || trimmed === '.' || trimmed === './') return '.'
+  return normalizeWorkspacePath(trimmed)
+}
+
+function shouldIgnoreRelPath(relPath: string): boolean {
+  const parts = relPath.split('/')
+  if (parts.some(part => IGNORED_PATH_SEGMENTS.has(part))) return true
+  const base = parts[parts.length - 1] || ''
+  return base.startsWith('.') || base.endsWith('.tmp')
+}
+
+function sanitizeUploadError(raw: string, signedUrl: string): string {
+  let msg = raw.replaceAll(signedUrl, '<signed-url>')
+  msg = msg.replace(/https?:\/\/\S+/gi, '<url>')
+  msg = msg.trim()
+  return msg.slice(0, 400) || 'curl upload failed'
+}
+
+async function discoverSandboxFiles(
+  context: any,
+  root: string,
+  targets: string[],
+): Promise<DiscoveredFile[]> {
+  const quotedTargets = targets.map(t => shellQuote(t)).join(' ')
+  const pruneExpr = [...IGNORED_PATH_SEGMENTS]
+    .map(name => `-name ${shellQuote(name)}`)
+    .join(' -o ')
+  const cmd = `find ${quotedTargets} \\( ${pruneExpr} \\) -prune -o -type f -exec stat -c '%s\\t%n' {} +`
+  const result = await context.sandbox.commands.run(cmd, { cwd: root, timeout: 30 })
+  if (result.exitCode !== 0) {
+    throw new Error(String(result.stderr || result.stdout || 'Failed to inspect files in sandbox.').trim())
+  }
+
+  const seen = new Map<string, DiscoveredFile>()
+  for (const line of String(result.stdout || '').split('\n')) {
+    const trimmed = line.trimEnd()
+    if (!trimmed) continue
+    const tab = trimmed.indexOf('\t')
+    if (tab <= 0) continue
+    const size = Number.parseInt(trimmed.slice(0, tab), 10)
+    const normalized = normalizeWorkspacePath(trimmed.slice(tab + 1))
+    if (!normalized || shouldIgnoreRelPath(normalized) || !Number.isFinite(size)) continue
+    seen.set(normalized, { relPath: normalized, bytes: size })
+  }
+
+  return [...seen.values()].sort((left, right) => left.relPath.localeCompare(right.relPath))
+}
+
+async function uploadFileViaPresignedUrl(
+  context: any,
+  root: string,
+  relPath: string,
+  contentType: string,
+  signedUrl: string,
+): Promise<void> {
+  const cmd = [
+    'curl -fsS --max-time 120 -X PUT',
+    `-H ${shellQuote(`Content-Type: ${contentType}`)}`,
+    `--data-binary @${shellQuote(relPath)}`,
+    shellQuote(signedUrl),
+  ].join(' ')
+  const res = await context.sandbox.commands.run(cmd, { cwd: root, timeout: 120 })
+  if (res.exitCode !== 0) {
+    const detail = sanitizeUploadError(String(res.stderr || res.stdout || ''), signedUrl)
+    throw new Error(`Failed to upload ${relPath} to Blob: ${detail}`)
+  }
+}
+
+async function uploadFileViaFallbackSet(
+  context: any,
+  root: string,
+  store: BlobStoreLike,
+  blobKey: string,
+  relPath: string,
+): Promise<void> {
+  const res = await context.sandbox.commands.run(`base64 ${shellQuote(relPath)}`, { cwd: root, timeout: 60 })
+  let bytes: Buffer
+  if (res.exitCode === 0 && typeof res.stdout === 'string' && res.stdout.trim()) {
+    bytes = Buffer.from(res.stdout.replace(/\s+/g, ''), 'base64')
+  } else {
+    const raw = await context.sandbox.files.read(`${root}/${relPath}`)
+    const text = typeof raw === 'string'
+      ? raw
+      : raw instanceof Uint8Array
+        ? Buffer.from(raw).toString('utf8')
+        : raw instanceof ArrayBuffer
+          ? Buffer.from(raw).toString('utf8')
+          : typeof raw?.content === 'string'
+            ? raw.content
+            : ''
+    bytes = Buffer.from(text, 'utf8')
+  }
+  await store.set(blobKey, toArrayBuffer(bytes), { cacheControl: 'private, max-age=300' })
+}
+
+export async function publishWorkspaceArtifacts(
+  context: any,
+  conversationId: string,
+  input: PublishArtifactInput = {},
+  options?: { store?: BlobStoreLike; now?: number },
+): Promise<PublishArtifactResult> {
+  const rawTargets: string[] = Array.isArray(input.paths) && input.paths.length > 0
+    ? input.paths.map(item => String(item))
+    : typeof input.path === 'string' && input.path.trim()
+      ? [input.path]
+      : ['.']
+
+  const normalizedTargets: string[] = []
+  for (const target of rawTargets) {
+    const norm = normalizeArtifactTarget(target)
+    if (!norm) throw new Error(`Invalid artifact path: ${target}`)
+    if (!normalizedTargets.includes(norm)) normalizedTargets.push(norm)
+  }
+  const effectiveTargets = normalizedTargets.includes('.') ? ['.'] : normalizedTargets
+
+  const root = await ensureWorkspace(context, conversationId)
+  const files = await discoverSandboxFiles(context, root, effectiveTargets)
+  if (files.length === 0) {
+    throw new Error('No publishable files found at the specified workspace path(s).')
+  }
+  if (files.length > MAX_ARTIFACT_FILES) {
+    throw new Error(`Too many files (${files.length}) to publish at once (max ${MAX_ARTIFACT_FILES}). Specify narrower path/paths.`)
+  }
+
+  let totalBytes = 0
+  for (const file of files) {
+    if (file.bytes <= 0) {
+      throw new Error(`Cannot publish empty file: ${file.relPath}`)
+    }
+    if (file.bytes > SINGLE_ARTIFACT_FILE_MAX_BYTES) {
+      const mb = (file.bytes / (1024 * 1024)).toFixed(2)
+      throw new Error(`File ${file.relPath} is ${mb} MB, exceeding the 23 MB single-file limit.`)
+    }
+    totalBytes += file.bytes
+  }
+
+  let entry: string | undefined
+  if (typeof input.entry === 'string' && input.entry.trim()) {
+    const normalizedEntry = normalizeWorkspacePath(input.entry)
+    if (!normalizedEntry || !files.some(file => file.relPath === normalizedEntry)) {
+      throw new Error(`Entry file "${input.entry}" was not found among published files.`)
+    }
+    entry = normalizedEntry
+  } else if (files.length === 1) {
+    entry = files[0].relPath
+  } else if (files.some(file => file.relPath === 'index.html')) {
+    entry = 'index.html'
+  }
+
+  const store = await resolveBlobStore(context, options?.store)
+  if (!store) {
+    throw new Error('EdgeOne Blob storage is unavailable; cannot publish durable artifact.')
+  }
+
+  const now = options?.now ?? Date.now()
+  const manifest = await loadManifest(store, now)
+  const preEnforcement = await enforceQuota(store, manifest, now, totalBytes)
+  const availableBytes = Math.max(0, preEnforcement.stats.artifactCapBytes - preEnforcement.stats.artifactsBytes)
+  if (totalBytes > availableBytes) {
+    if (preEnforcement.expiredArtifacts > 0 || preEnforcement.evictedSessions > 0 || preEnforcement.evictedArtifacts > 0) {
+      await saveManifest(store, manifest)
+    }
+    const needMb = (totalBytes / (1024 * 1024)).toFixed(2)
+    const availMb = (availableBytes / (1024 * 1024)).toFixed(2)
+    throw new Error(
+      `Artifact bundle (${needMb} MB) exceeds remaining artifact quota (${availMb} MB under the shared 300 MB limit).`,
+    )
+  }
+
+  const artifactId = generateArtifactId(now)
+  const uploadedFiles: ArtifactFileEntry[] = []
+  try {
+    for (const file of files) {
+      const contentType = guessContentType(file.relPath)
+      const blobKey = `artifacts/${artifactId}/${file.relPath}`
+      if (typeof store.createUploadUrl === 'function') {
+        const { url: uploadUrl } = await store.createUploadUrl(blobKey, {
+          expireSeconds: 600,
+          contentType,
+        })
+        await uploadFileViaPresignedUrl(context, root, file.relPath, contentType, uploadUrl)
+      } else {
+        await uploadFileViaFallbackSet(context, root, store, blobKey, file.relPath)
+      }
+      uploadedFiles.push({
+        relPath: file.relPath,
+        blobKey,
+        bytes: file.bytes,
+        contentType,
+      })
+    }
+  } catch (error) {
+    await Promise.allSettled(uploadedFiles.map(file => store.delete(file.blobKey)))
+    throw error
+  }
+
+  const expiresAt = now + ARTIFACT_TTL_MS
+  const title = typeof input.title === 'string' && input.title.trim()
+    ? input.title.trim().slice(0, 120)
+    : undefined
+
+  const entryRecord: ArtifactManifestEntry = {
+    id: artifactId,
+    createdAt: now,
+    expiresAt,
+    totalBytes,
+    ...(entry ? { entry } : {}),
+    ...(title ? { title } : {}),
+    files: uploadedFiles,
+  }
+  manifest.artifacts[artifactId] = entryRecord
+
+  const finalEnforcement = await enforceQuota(store, manifest, now)
+  await saveManifest(store, manifest)
+
+  const origin = requestOrigin(context)
+  const indexPath = `/artifacts/${artifactId}/`
+  const primaryPath = entry
+    ? `/artifacts/${artifactId}/${encodePathSegments(entry)}`
+    : indexPath
+  const makeUrl = (path: string): string => (origin ? `${origin}${path}` : path)
+
+  return {
+    ok: true,
+    id: artifactId,
+    url: makeUrl(primaryPath),
+    indexUrl: makeUrl(indexPath),
+    path: primaryPath,
+    expiresAt: new Date(expiresAt).toISOString(),
+    ttlDays: 7,
+    totalBytes,
+    files: uploadedFiles.map(file => ({
+      path: file.relPath,
+      bytes: file.bytes,
+      contentType: file.contentType,
+      url: makeUrl(`/artifacts/${artifactId}/${encodePathSegments(file.relPath)}`),
+    })),
+    quota: finalEnforcement.stats,
+  }
+}

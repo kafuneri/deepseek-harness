@@ -1213,10 +1213,11 @@ function makersBootstrap(manifest) {
 window.__DSH_BOOT__ = ${serialized};
 (() => {
   const key = 'dsh-makers-web-conversation-id';
-  let conversationId = localStorage.getItem(key);
-  if (!conversationId) {
-    conversationId = crypto.randomUUID();
+  const conversationId = 'dsh-admin-workspace';
+  try {
     localStorage.setItem(key, conversationId);
+  } catch {
+    // Ignore storage access restrictions.
   }
   window.__DSH_MAKERS_CONVERSATION_ID__ = conversationId;
   const nativeFetch = window.fetch.bind(window);

@@ -29,6 +29,7 @@ test('every Makers tool stays visible; permission only decides allow vs ask', ()
     'workspace_write_file',
     'workspace_run_command',
     'publish_preview',
+    'publish_artifact',
     'sandbox_probe',
     'sandbox_wait',
   ])
@@ -36,10 +37,13 @@ test('every Makers tool stays visible; permission only decides allow vs ask', ()
   assert.equal(makersToolGate('read-only', 'workspace_write_file'), 'ask')
   assert.equal(makersToolGate('read-only', 'workspace_run_command'), 'ask')
   assert.equal(makersToolGate('read-only', 'publish_preview'), 'ask')
+  assert.equal(makersToolGate('read-only', 'publish_artifact'), 'ask')
 })
 
-test('workspace-write auto-allows writes and asks for commands and preview', () => {
+test('workspace-write auto-allows writes and artifact publishing, and asks for commands and preview', () => {
   assert.equal(makersToolAllowed('workspace-write', 'workspace_write_file'), true)
+  assert.equal(makersToolAllowed('workspace-write', 'publish_artifact'), true)
+  assert.equal(makersToolGate('workspace-write', 'publish_artifact'), 'allow')
   assert.equal(makersToolGate('workspace-write', 'workspace_run_command'), 'ask')
   assert.equal(makersToolGate('workspace-write', 'publish_preview'), 'ask')
   assert.deepEqual([...makersAutoAllowTools('workspace-write')], [
@@ -47,6 +51,7 @@ test('workspace-write auto-allows writes and asks for commands and preview', () 
     'workspace_list_files',
     'workspace_read_file',
     'workspace_write_file',
+    'publish_artifact',
   ])
 })
 

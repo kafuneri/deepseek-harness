@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
+import { publishWorkspaceArtifacts } from './_artifacts.ts'
 import {
   listWorkspace,
   publishWorkspacePreview,
@@ -42,7 +43,7 @@ function toolName(tool: unknown): string {
   return 'unknown'
 }
 
-async function createMcpServer(context: any, conversationId: string): Promise<McpServer> {
+async function createMcpServer(getContext: () => any, conversationId: string): Promise<McpServer> {
   const server = new McpServer(
     { name: 'edgeone-makers-bridge', version: '0.1.0' },
     { capabilities: { tools: {} } },
@@ -60,6 +61,7 @@ async function createMcpServer(context: any, conversationId: string): Promise<Mc
     description: 'Report which EdgeOne Makers capabilities were injected into this run.',
     inputSchema: {},
   }, async () => {
+    const context = getContext()
     const platformTools = typeof context.tools?.all === 'function'
       ? context.tools.all().map(toolName).filter((name: string) => name !== 'unknown')
       : []
@@ -82,6 +84,7 @@ async function createMcpServer(context: any, conversationId: string): Promise<Mc
     description: 'Execute a deterministic command in the EdgeOne Makers sandbox and return the result.',
     inputSchema: {},
   }, async () => {
+    const context = getContext()
     const result = await context.sandbox.commands.run(
       "printf 'DSH_MAKERS_SANDBOX_OK'",
       { timeout: 10 },
@@ -104,6 +107,7 @@ async function createMcpServer(context: any, conversationId: string): Promise<Mc
     description: 'Wait in the EdgeOne Makers sandbox. Used only to validate cancellation.',
     inputSchema: { seconds: z.number().int().min(1).max(30) },
   }, async ({ seconds }) => {
+    const context = getContext()
     const result = await context.sandbox.commands.run(
       `sleep ${String(seconds)}; printf 'WAIT_FINISHED'`,
       { timeout: seconds + 5 },
@@ -118,7 +122,7 @@ async function createMcpServer(context: any, conversationId: string): Promise<Mc
     description: 'List the current coding workspace. Paths are relative to the workspace root.',
     inputSchema: {},
   }, async () => ({
-    content: [{ type: 'text', text: JSON.stringify({ root: workspaceRoot(conversationId), items: await listWorkspace(context, conversationId) }) }],
+    content: [{ type: 'text', text: JSON.stringify({ root: workspaceRoot(conversationId), items: await listWorkspace(getContext(), conversationId) }) }],
   }))
 
   register('workspace_read_file', {
@@ -126,7 +130,7 @@ async function createMcpServer(context: any, conversationId: string): Promise<Mc
     inputSchema: { path: z.string().min(1) },
   }, async ({ path }) => {
     try {
-      return { content: [{ type: 'text', text: JSON.stringify(await readWorkspaceFile(context, conversationId, path)) }] }
+      return { content: [{ type: 'text', text: JSON.stringify(await readWorkspaceFile(getContext(), conversationId, path)) }] }
     } catch (error) {
       return { content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true }
     }
@@ -137,7 +141,7 @@ async function createMcpServer(context: any, conversationId: string): Promise<Mc
     inputSchema: { path: z.string().min(1), content: z.string() },
   }, async ({ path, content }) => {
     try {
-      return { content: [{ type: 'text', text: JSON.stringify(await writeWorkspaceFile(context, conversationId, path, content)) }] }
+      return { content: [{ type: 'text', text: JSON.stringify(await writeWorkspaceFile(getContext(), conversationId, path, content)) }] }
     } catch (error) {
       return { content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true }
     }
@@ -151,7 +155,7 @@ async function createMcpServer(context: any, conversationId: string): Promise<Mc
     },
   }, async ({ command, timeout }) => {
     try {
-      const result = await runWorkspaceCommand(context, conversationId, command, timeout)
+      const result = await runWorkspaceCommand(getContext(), conversationId, command, timeout)
       return { content: [{ type: 'text', text: JSON.stringify(result) }], isError: result.exitCode !== 0 }
     } catch (error) {
       return { content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true }
@@ -163,7 +167,23 @@ async function createMcpServer(context: any, conversationId: string): Promise<Mc
     inputSchema: {},
   }, async () => {
     try {
-      return { content: [{ type: 'text', text: JSON.stringify(await publishWorkspacePreview(context, conversationId)) }] }
+      return { content: [{ type: 'text', text: JSON.stringify(await publishWorkspacePreview(getContext(), conversationId)) }] }
+    } catch (error) {
+      return { content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true }
+    }
+  })
+
+  register('publish_artifact', {
+    description: 'Publish generated workspace files (HTML, PDF, images, video, archives; max 23 MB/file) to durable EdgeOne Blob storage and return a persistent 7-day /artifacts/... link that survives sandbox recycling.',
+    inputSchema: {
+      path: z.string().min(1).optional(),
+      paths: z.array(z.string().min(1)).optional(),
+      entry: z.string().min(1).optional(),
+      title: z.string().min(1).optional(),
+    },
+  }, async args => {
+    try {
+      return { content: [{ type: 'text', text: JSON.stringify(await publishWorkspaceArtifacts(getContext(), conversationId, args)) }] }
     } catch (error) {
       return { content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true }
     }
@@ -173,7 +193,7 @@ async function createMcpServer(context: any, conversationId: string): Promise<Mc
 }
 
 async function handleMcpRequest(
-  context: any,
+  getContext: () => any,
   conversationId: string,
   request: IncomingMessage,
   response: ServerResponse,
@@ -183,7 +203,7 @@ async function handleMcpRequest(
     response.writeHead(404).end('not found')
     return
   }
-  const server = await createMcpServer(context, conversationId)
+  const server = await createMcpServer(getContext, conversationId)
   const transport = new StreamableHTTPServerTransport({})
   response.on('close', () => {
     void transport.close()
@@ -194,9 +214,10 @@ async function handleMcpRequest(
 }
 
 export async function startLocalMcpBridge(
-  context: any,
+  contextOrGetter: any,
   conversationId: string,
 ): Promise<LocalMcpBridge> {
+  const getContext = typeof contextOrGetter === 'function' ? contextOrGetter as () => any : () => contextOrGetter
   let requests = 0
   const requestBodies: unknown[] = []
   const httpServer = createServer((request, response) => {
@@ -210,7 +231,7 @@ export async function startLocalMcpBridge(
         parsedBody = text ? JSON.parse(text) : undefined
         requestBodies.push(parsedBody)
       }
-      await handleMcpRequest(context, conversationId, request, response, parsedBody)
+      await handleMcpRequest(getContext, conversationId, request, response, parsedBody)
     })().catch(error => {
       if (!response.headersSent) response.writeHead(500)
       response.end(error instanceof Error ? error.message : String(error))

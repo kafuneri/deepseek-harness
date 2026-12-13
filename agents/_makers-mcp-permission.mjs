@@ -13,6 +13,7 @@ export const ALL_MAKERS_TOOLS = Object.freeze([
   'workspace_write_file',
   'workspace_run_command',
   'publish_preview',
+  'publish_artifact',
   'sandbox_probe',
   'sandbox_wait',
 ])
@@ -24,6 +25,7 @@ const AUTO_ALLOW = Object.freeze({
     'workspace_list_files',
     'workspace_read_file',
     'workspace_write_file',
+    'publish_artifact',
   ]),
   'danger-full-access': ALL_MAKERS_TOOLS,
 })
@@ -41,7 +43,9 @@ export function makersToolAllowed(mode, tool) {
 }
 
 export function makersRequiredMode(tool) {
-  return tool === 'workspace_write_file' ? 'workspace-write' : 'danger-full-access'
+  return tool === 'workspace_write_file' || tool === 'publish_artifact'
+    ? 'workspace-write'
+    : 'danger-full-access'
 }
 
 export function makersRequiredModeLabel(tool) {
