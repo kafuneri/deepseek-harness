@@ -11,6 +11,7 @@ const MANIFEST_KEY = 'manifest.json';
 
 const TOTAL_SOFT_QUOTA_BYTES = 300 * 1024 * 1024;
 const SESSIONS_SOFT_QUOTA_BYTES = 200 * 1024 * 1024;
+export const EDGE_DIRECT_MAX_BYTES = 2 * 1024 * 1024;
 
 function utf8ToBytes(str) {
   return new TextEncoder().encode(str);
@@ -316,7 +317,18 @@ function parseByteRange(rangeHeader, totalLength) {
   return { start, end };
 }
 
-async function serveBlobFile(store, fileEntry, relPath, request, method, download) {
+async function serveBlobFile(store, artifactId, fileEntry, relPath, request, method, download) {
+  if (Number(fileEntry.bytes) > EDGE_DIRECT_MAX_BYTES) {
+    const location = `/api/artifact?id=${encodeURIComponent(artifactId)}&path=${encodeURIComponent(relPath)}${download ? '&download=1' : ''}`;
+    return new Response(null, {
+      status: 307,
+      headers: {
+        Location: location,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
   const ab = await store.get(fileEntry.blobKey, { type: 'arrayBuffer', consistency: 'strong' });
   if (!ab) {
     return jsonResponse({ error: 'not_found', message: 'Artifact blob object missing' }, 404);
@@ -519,124 +531,130 @@ function renderBundleIndexHtml(entry, now) {
 }
 
 export async function handleArtifactsRequest(context, getBlobStore, now = Date.now()) {
-  const request = context.request;
-  const env = context.env || {};
-
-  if (!envStr(env, 'ADMIN_PASSWORD')) {
-    return jsonResponse({ error: 'auth_not_configured', message: 'ADMIN_PASSWORD is not configured' }, 503);
-  }
-  if (!await isArtifactRequestAuthenticated(request, env, now)) {
-    return jsonResponse({ error: 'unauthorized', reason: 'authentication required' }, 401);
-  }
-
-  const method = (request.method || 'GET').toUpperCase();
-  if (!['GET', 'HEAD', 'DELETE'].includes(method)) {
-    return jsonResponse({ error: 'method_not_allowed' }, 405);
-  }
-
-  const url = new URL(request.url);
-  const route = parseArtifactUrl(url.pathname);
-  if (route.kind === 'invalid') {
-    return jsonResponse({ error: 'bad_request', message: 'Invalid artifact path' }, 400);
-  }
-
-  if (route.kind === 'bundle' && (method === 'GET' || method === 'HEAD') && !route.hasTrailingSlash) {
-    return new Response(null, {
-      status: 302,
-      headers: {
-        Location: `/artifacts/${encodeURIComponent(route.id)}/${url.search}`,
-        'Cache-Control': 'no-store',
-      },
-    });
-  }
-
-  let store;
   try {
-    store = await getBlobStore();
-  } catch (error) {
-    return jsonResponse(
-      { error: 'blob_unavailable', message: error instanceof Error ? error.message : String(error) },
-      502,
-    );
-  }
+    const request = context.request;
+    const env = context.env || {};
 
-  const rawManifest = await store.get(MANIFEST_KEY, { type: 'json', consistency: 'strong' });
-  const manifest = normalizeManifestForRead(rawManifest);
+    if (!envStr(env, 'ADMIN_PASSWORD')) {
+      return jsonResponse({ error: 'auth_not_configured', message: 'ADMIN_PASSWORD is not configured' }, 503);
+    }
+    if (!await isArtifactRequestAuthenticated(request, env, now)) {
+      return jsonResponse({ error: 'unauthorized', reason: 'authentication required' }, 401);
+    }
 
-  if (route.kind === 'list') {
-    if (method !== 'GET' && method !== 'HEAD') {
+    const method = (request.method || 'GET').toUpperCase();
+    if (!['GET', 'HEAD', 'DELETE'].includes(method)) {
       return jsonResponse({ error: 'method_not_allowed' }, 405);
     }
-    const quota = computeQuota(manifest);
-    const active = Object.values(manifest.artifacts)
-      .filter(item => item && Number(item.expiresAt) > now)
-      .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
 
-    const wantsJson = url.searchParams.get('format') === 'json'
-      || (request.headers.get('accept') || '').toLowerCase().includes('application/json');
-    if (wantsJson) {
-      return new Response(method === 'HEAD' ? null : JSON.stringify({ quota, artifacts: active }), {
-        status: 200,
+    const url = new URL(request.url);
+    const route = parseArtifactUrl(url.pathname);
+    if (route.kind === 'invalid') {
+      return jsonResponse({ error: 'bad_request', message: 'Invalid artifact path' }, 400);
+    }
+
+    if (route.kind === 'bundle' && (method === 'GET' || method === 'HEAD') && !route.hasTrailingSlash) {
+      return new Response(null, {
+        status: 302,
         headers: {
-          'Content-Type': 'application/json; charset=utf-8',
+          Location: `/artifacts/${encodeURIComponent(route.id)}/${url.search}`,
           'Cache-Control': 'no-store',
         },
       });
     }
 
-    const html = renderDashboardHtml(quota, active, now);
-    return new Response(method === 'HEAD' ? null : html, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store',
-      },
-    });
-  }
-
-  const entry = manifest.artifacts[route.id];
-  if (!entry) {
-    return jsonResponse({ error: 'not_found', message: 'Artifact not found' }, 404);
-  }
-
-  if (route.kind === 'bundle' && method === 'DELETE') {
-    const files = Array.isArray(entry.files) ? entry.files : [];
-    await Promise.allSettled(files.map(file => store.delete(file.blobKey)));
-    delete manifest.artifacts[route.id];
-    manifest.updatedAt = now;
-    await store.setJSON(MANIFEST_KEY, manifest, { cacheControl: 'no-store' });
-    return jsonResponse({ ok: true, id: route.id }, 200);
-  }
-
-  if (method !== 'GET' && method !== 'HEAD') {
-    return jsonResponse({ error: 'method_not_allowed' }, 405);
-  }
-
-  if (Number(entry.expiresAt) <= now) {
-    return jsonResponse({ error: 'not_found', message: 'Artifact expired' }, 404);
-  }
-
-  const files = Array.isArray(entry.files) ? entry.files : [];
-  const download = url.searchParams.get('download') === '1' || url.searchParams.get('download') === 'true';
-
-  if (route.kind === 'bundle') {
-    const indexFile = files.find(f => f.relPath === 'index.html');
-    if (indexFile) {
-      return serveBlobFile(store, indexFile, 'index.html', request, method, download);
+    let store;
+    try {
+      store = await getBlobStore();
+    } catch (error) {
+      return jsonResponse(
+        { error: 'blob_unavailable', message: error instanceof Error ? error.message : String(error) },
+        502,
+      );
     }
-    const html = renderBundleIndexHtml(entry, now);
-    return new Response(method === 'HEAD' ? null : html, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'private, max-age=300',
-      },
-    });
-  }
 
-  const targetFile = files.find(f => f.relPath === route.relPath);
-  if (!targetFile) {
-    return jsonResponse({ error: 'not_found', message: 'File not found in artifact bundle' }, 404);
+    const rawManifest = await store.get(MANIFEST_KEY, { type: 'json', consistency: 'strong' });
+    const manifest = normalizeManifestForRead(rawManifest);
+
+    if (route.kind === 'list') {
+      if (method !== 'GET' && method !== 'HEAD') {
+        return jsonResponse({ error: 'method_not_allowed' }, 405);
+      }
+      const quota = computeQuota(manifest);
+      const active = Object.values(manifest.artifacts)
+        .filter(item => item && Number(item.expiresAt) > now)
+        .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+
+      const wantsJson = url.searchParams.get('format') === 'json'
+        || (request.headers.get('accept') || '').toLowerCase().includes('application/json');
+      if (wantsJson) {
+        return new Response(method === 'HEAD' ? null : JSON.stringify({ quota, artifacts: active }), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
+
+      const html = renderDashboardHtml(quota, active, now);
+      return new Response(method === 'HEAD' ? null : html, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
+    const entry = manifest.artifacts[route.id];
+    if (!entry) {
+      return jsonResponse({ error: 'not_found', message: 'Artifact not found' }, 404);
+    }
+
+    if (route.kind === 'bundle' && method === 'DELETE') {
+      const files = Array.isArray(entry.files) ? entry.files : [];
+      await Promise.allSettled(files.map(file => store.delete(file.blobKey)));
+      delete manifest.artifacts[route.id];
+      manifest.updatedAt = now;
+      await store.setJSON(MANIFEST_KEY, manifest, { cacheControl: 'no-store' });
+      return jsonResponse({ ok: true, id: route.id }, 200);
+    }
+
+    if (method !== 'GET' && method !== 'HEAD') {
+      return jsonResponse({ error: 'method_not_allowed' }, 405);
+    }
+
+    if (Number(entry.expiresAt) <= now) {
+      return jsonResponse({ error: 'not_found', message: 'Artifact expired' }, 404);
+    }
+
+    const files = Array.isArray(entry.files) ? entry.files : [];
+    const download = url.searchParams.get('download') === '1' || url.searchParams.get('download') === 'true';
+
+    if (route.kind === 'bundle') {
+      const indexFile = files.find(f => f.relPath === 'index.html');
+      if (indexFile) {
+        return serveBlobFile(store, route.id, indexFile, 'index.html', request, method, download);
+      }
+      const html = renderBundleIndexHtml(entry, now);
+      return new Response(method === 'HEAD' ? null : html, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'private, max-age=300',
+        },
+      });
+    }
+
+    const targetFile = files.find(f => f.relPath === route.relPath);
+    if (!targetFile) {
+      return jsonResponse({ error: 'not_found', message: 'File not found in artifact bundle' }, 404);
+    }
+    return serveBlobFile(store, route.id, targetFile, route.relPath, request, method, download);
+  } catch (error) {
+    const rawMsg = error instanceof Error ? error.message : String(error);
+    const detail = rawMsg.replace(/https?:\/\/\S+/gi, '<url>').slice(0, 300) || 'Unknown error';
+    return jsonResponse({ error: 'artifact_handler_error', detail }, 500);
   }
-  return serveBlobFile(store, targetFile, route.relPath, request, method, download);
 }

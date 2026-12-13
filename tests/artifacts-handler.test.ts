@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { handleArtifactsRequest } from '../edge-functions/lib/artifacts-handler.js'
+import { handleArtifactDownload } from '../agents/api/artifact.ts'
+import { EDGE_DIRECT_MAX_BYTES, handleArtifactsRequest } from '../edge-functions/lib/artifacts-handler.js'
 import { COOKIE_NAME, resolveSessionSecret, signSessionJwt } from '../middleware.js'
 
 const MB = 1024 * 1024
@@ -253,4 +254,248 @@ test('artifacts handler serves bundle redirects, index.html, directory listing, 
     now,
   )
   assert.equal(afterDelGet.status, 404)
+})
+
+test('edge artifacts handler redirects files larger than EDGE_DIRECT_MAX_BYTES (2 MB) without fetching body and returns JSON 500 on unexpected errors', async () => {
+  const env = { ADMIN_PASSWORD: 'test-password', ADMIN_SESSION_SECRET: 'test-secret' }
+  const now = 1_760_000_000_000
+  const largeSize = EDGE_DIRECT_MAX_BYTES + 1024
+  const getCalls: string[] = []
+
+  const manifest = {
+    version: 1,
+    updatedAt: now,
+    sessions: {},
+    state: {},
+    artifacts: {
+      '20261213-025200-large1': {
+        id: '20261213-025200-large1',
+        createdAt: now - 1000,
+        expiresAt: now + 7 * 24 * 3600 * 1000,
+        totalBytes: largeSize,
+        files: [
+          {
+            relPath: 'blob-20mb-test.bin',
+            blobKey: 'artifacts/20261213-025200-large1/blob-20mb-test.bin',
+            bytes: largeSize,
+            contentType: 'application/octet-stream',
+          },
+        ],
+      },
+    },
+  }
+
+  const spyStore = {
+    async get(key: string) {
+      getCalls.push(key)
+      if (key === 'manifest.json') return manifest
+      throw new Error('Unexpected blob body read in Edge Function!')
+    },
+    async setJSON() {},
+    async delete() {},
+  }
+
+  const authHeaders = { authorization: 'Bearer test-password' }
+  const redirectRes = await handleArtifactsRequest(
+    {
+      request: new Request(
+        'https://example.com/artifacts/20261213-025200-large1/blob-20mb-test.bin?download=1',
+        { headers: authHeaders },
+      ),
+      env,
+    },
+    () => spyStore,
+    now,
+  )
+  assert.equal(redirectRes.status, 307)
+  assert.equal(
+    redirectRes.headers.get('location'),
+    '/api/artifact?id=20261213-025200-large1&path=blob-20mb-test.bin&download=1',
+  )
+  assert.deepEqual(getCalls, ['manifest.json'])
+
+  const brokenStore = {
+    async get() {
+      throw new Error('COS timeout https://secret.example.com/sign')
+    },
+    async setJSON() {},
+    async delete() {},
+  }
+  const errRes = await handleArtifactsRequest(
+    {
+      request: new Request('https://example.com/artifacts/', { headers: authHeaders }),
+      env,
+    },
+    () => brokenStore,
+    now,
+  )
+  assert.equal(errRes.status, 500)
+  const errJson = await errRes.json()
+  assert.equal(errJson.error, 'artifact_handler_error')
+  assert.doesNotMatch(errJson.detail, /secret\.example\.com/)
+})
+
+test('agents/api/artifact streams multi-chunk binary payloads, enforces auth, and supports Range and HEAD', async () => {
+  const env = { ADMIN_PASSWORD: 'test-password', ADMIN_SESSION_SECRET: 'test-secret' }
+  const now = 1_760_000_000_000
+  const payloadBytes = new Uint8Array(600_000)
+  for (let i = 0; i < payloadBytes.length; i += 1) {
+    payloadBytes[i] = (i * 31 + 7) & 0xff
+  }
+
+  const manifest = {
+    version: 1,
+    updatedAt: now,
+    sessions: {},
+    state: {},
+    artifacts: {
+      '20261213-025200-7746de': {
+        id: '20261213-025200-7746de',
+        createdAt: now - 1000,
+        expiresAt: now + 7 * 24 * 3600 * 1000,
+        totalBytes: payloadBytes.byteLength,
+        files: [
+          {
+            relPath: 'blob-20mb-test.bin',
+            blobKey: 'artifacts/20261213-025200-7746de/blob-20mb-test.bin',
+            bytes: payloadBytes.byteLength,
+            contentType: 'application/octet-stream',
+          },
+        ],
+      },
+      '20261201-000000-expired': {
+        id: '20261201-000000-expired',
+        createdAt: now - 10 * 24 * 3600 * 1000,
+        expiresAt: now - 1000,
+        totalBytes: 4,
+        files: [
+          {
+            relPath: 'old.bin',
+            blobKey: 'artifacts/20261201-000000-expired/old.bin',
+            bytes: 4,
+            contentType: 'application/octet-stream',
+          },
+        ],
+      },
+    },
+  }
+
+  const { store } = createMockBlobStore(new Map<string, string | Uint8Array>([
+    ['manifest.json', JSON.stringify(manifest)],
+    ['artifacts/20261213-025200-7746de/blob-20mb-test.bin', payloadBytes],
+    ['artifacts/20261201-000000-expired/old.bin', new Uint8Array([1, 2, 3, 4])],
+  ]))
+
+  const baseUrl = 'https://example.com/api/artifact?id=20261213-025200-7746de&path=blob-20mb-test.bin'
+
+  // Auth checks: 503 & 401
+  const res503 = await handleArtifactDownload(
+    { request: { method: 'GET', url: baseUrl, headers: {} }, env: {} },
+    { store: store as any, now },
+  )
+  assert.equal(res503.status, 503)
+
+  const res401 = await handleArtifactDownload(
+    { request: { method: 'GET', url: baseUrl, headers: {} }, env },
+    { store: store as any, now },
+  )
+  assert.equal(res401.status, 401)
+
+  // Cookie auth + multi-chunk GET stream (> 256 KB) + ?download=1 + query fallback
+  const secret = await resolveSessionSecret(env)
+  const jwt = await signSessionJwt(secret, 3600)
+  const getRes = await handleArtifactDownload(
+    {
+      request: {
+        method: 'GET',
+        url: '/api/artifact',
+        query: { id: '20261213-025200-7746de', path: 'blob-20mb-test.bin', download: '1' },
+        headers: { cookie: `${COOKIE_NAME}=${jwt}` },
+      },
+      env,
+    },
+    { store: store as any, now },
+  )
+  assert.equal(getRes.status, 200)
+  assert.equal(getRes.headers.get('x-content-type-stream'), 'true')
+  assert.equal(getRes.headers.get('content-length'), null)
+  assert.equal(getRes.headers.get('x-artifact-size'), String(payloadBytes.byteLength))
+  assert.match(getRes.headers.get('content-disposition') || '', /attachment; filename="blob-20mb-test\.bin"/)
+  const streamed = new Uint8Array(await getRes.arrayBuffer())
+  assert.deepEqual(streamed, payloadBytes)
+
+  // Bearer auth + Range 206
+  const rangeRes = await handleArtifactDownload(
+    {
+      request: {
+        method: 'GET',
+        url: baseUrl,
+        headers: { authorization: 'Bearer test-password', range: 'bytes=0-9' },
+      },
+      env,
+    },
+    { store: store as any, now },
+  )
+  assert.equal(rangeRes.status, 206)
+  assert.equal(rangeRes.headers.get('x-content-type-stream'), 'true')
+  assert.equal(rangeRes.headers.get('content-length'), null)
+  assert.equal(rangeRes.headers.get('content-range'), `bytes 0-9/${payloadBytes.byteLength}`)
+  assert.deepEqual(new Uint8Array(await rangeRes.arrayBuffer()), payloadBytes.subarray(0, 10))
+
+  // Out-of-bounds Range -> 416
+  const badRangeRes = await handleArtifactDownload(
+    {
+      request: {
+        method: 'GET',
+        url: baseUrl,
+        headers: { authorization: 'Bearer test-password', range: 'bytes=9999999-10000000' },
+      },
+      env,
+    },
+    { store: store as any, now },
+  )
+  assert.equal(badRangeRes.status, 416)
+
+  // HEAD returns empty body + X-Artifact-Size
+  const headRes = await handleArtifactDownload(
+    {
+      request: {
+        method: 'HEAD',
+        url: baseUrl,
+        headers: { authorization: 'Bearer test-password' },
+      },
+      env,
+    },
+    { store: store as any, now },
+  )
+  assert.equal(headRes.status, 200)
+  assert.equal(headRes.headers.get('x-artifact-size'), String(payloadBytes.byteLength))
+  assert.equal(await headRes.text(), '')
+
+  // Expired -> 404, traversal -> 400
+  const expRes = await handleArtifactDownload(
+    {
+      request: {
+        method: 'GET',
+        url: 'https://example.com/api/artifact?id=20261201-000000-expired&path=old.bin',
+        headers: { authorization: 'Bearer test-password' },
+      },
+      env,
+    },
+    { store: store as any, now },
+  )
+  assert.equal(expRes.status, 404)
+
+  const travRes = await handleArtifactDownload(
+    {
+      request: {
+        method: 'GET',
+        url: 'https://example.com/api/artifact?id=20261213-025200-7746de&path=../secret',
+        headers: { authorization: 'Bearer test-password' },
+      },
+      env,
+    },
+    { store: store as any, now },
+  )
+  assert.equal(travRes.status, 400)
 })
