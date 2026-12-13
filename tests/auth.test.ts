@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { COOKIE_NAME, requireAdminAuth } from '../agents/_auth.ts'
+import { requireAdminAuth } from '../agents/_auth.ts'
 import {
   config as middlewareConfig,
+  COOKIE_NAME,
+  DEFAULT_ARTIFACT_CONVERSATION_ID,
   middleware,
   resolveSessionSecret,
   signSessionJwt,
@@ -15,6 +17,7 @@ function makeContext(url: string, options: {
   env?: Record<string, string>
 } = {}) {
   let nextCalled = false
+  let lastNextInit: unknown = undefined
   const request = new Request(url, {
     method: options.method ?? 'GET',
     headers: options.headers,
@@ -23,12 +26,16 @@ function makeContext(url: string, options: {
   return {
     request,
     env: options.env ?? {},
-    next() {
+    next(init?: unknown) {
       nextCalled = true
+      lastNextInit = init
       return new Response('NEXT_OK', { status: 200 })
     },
     get nextCalled() {
       return nextCalled
+    },
+    get lastNextInit() {
+      return lastNextInit
     },
   }
 }
@@ -281,4 +288,64 @@ test('artifact routes follow site-wide auth and show login HTML for unauthentica
   const bearerRes = await middleware(bearerCtx)
   assert.equal(bearerRes.status, 200)
   assert.equal(bearerCtx.nextCalled, true)
+})
+
+test('/api/artifact route handles browser login fallback and injects makers-conversation-id request header when missing', async () => {
+  const env = { ADMIN_PASSWORD: 'my-secret-password', ADMIN_SESSION_SECRET: 'sess-secret' }
+
+  const unconfiguredBrowser = makeContext('https://example.com/api/artifact?id=abc&path=test.bin', {
+    headers: { accept: 'text/html' },
+    env: {},
+  })
+  const unconfiguredRes = await middleware(unconfiguredBrowser)
+  assert.equal(unconfiguredRes.status, 503)
+  assert.equal(unconfiguredBrowser.nextCalled, false)
+  assert.match(await unconfiguredRes.text(), /ADMIN_PASSWORD/)
+
+  const anonBrowserCtx = makeContext('https://example.com/api/artifact?id=abc&path=test.bin', {
+    headers: { accept: 'text/html,application/xhtml+xml' },
+    env,
+  })
+  const anonBrowserRes = await middleware(anonBrowserCtx)
+  assert.equal(anonBrowserRes.status, 200)
+  assert.equal(anonBrowserCtx.nextCalled, false)
+  assert.match(await anonBrowserRes.text(), /\/_auth\/login/)
+
+  const anonApiCtx = makeContext('https://example.com/api/artifact?id=abc&path=test.bin', {
+    headers: { accept: 'application/json' },
+    env,
+  })
+  const anonApiRes = await middleware(anonApiCtx)
+  assert.equal(anonApiRes.status, 401)
+  assert.equal(anonApiCtx.nextCalled, false)
+
+  const secret = await resolveSessionSecret(env)
+  const jwt = await signSessionJwt(secret, 3600)
+
+  const missingConvCtx = makeContext('https://example.com/api/artifact?id=abc&path=test.bin', {
+    headers: { cookie: `${COOKIE_NAME}=${jwt}` },
+    env,
+  })
+  const missingConvRes = await middleware(missingConvCtx)
+  assert.equal(missingConvRes.status, 200)
+  assert.equal(missingConvCtx.nextCalled, true)
+  assert.deepEqual(missingConvCtx.lastNextInit, {
+    request: {
+      headers: {
+        'makers-conversation-id': DEFAULT_ARTIFACT_CONVERSATION_ID,
+      },
+    },
+  })
+
+  const customConvCtx = makeContext('https://example.com/api/artifact?id=abc&path=test.bin', {
+    headers: {
+      cookie: `${COOKIE_NAME}=${jwt}`,
+      'makers-conversation-id': 'custom-conv-123',
+    },
+    env,
+  })
+  const customConvRes = await middleware(customConvCtx)
+  assert.equal(customConvRes.status, 200)
+  assert.equal(customConvCtx.nextCalled, true)
+  assert.equal(customConvCtx.lastNextInit, undefined)
 })

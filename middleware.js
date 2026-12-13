@@ -9,6 +9,7 @@
 
 export const COOKIE_NAME = 'dsh_admin_session';
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+export const DEFAULT_ARTIFACT_CONVERSATION_ID = 'dsh-admin-workspace';
 const ALG = 'HS256';
 const SESSION_DERIVE_PREFIX = 'dsh-makers-session-v1:';
 
@@ -425,6 +426,10 @@ function isArtifactPath(path) {
   return path === '/artifacts' || path.startsWith('/artifacts/');
 }
 
+function isAgentArtifactPath(path) {
+  return path === '/api/artifact';
+}
+
 function acceptsHtml(request) {
   return (request.headers.get('accept') || '').toLowerCase().includes('text/html');
 }
@@ -463,7 +468,7 @@ export async function middleware(context) {
       path === '/'
       || path === '/index.html'
       || (path === '/_auth/login' && method === 'GET')
-      || (method === 'GET' && isArtifactPath(path) && acceptsHtml(request))
+      || (method === 'GET' && (isArtifactPath(path) || isAgentArtifactPath(path)) && acceptsHtml(request))
     ) {
       return notConfiguredPageResponse();
     }
@@ -506,8 +511,19 @@ export async function middleware(context) {
     return loginPageResponse();
   }
 
-  if (authenticated) return context.next();
-  if (method === 'GET' && isArtifactPath(path) && acceptsHtml(request)) {
+  if (authenticated) {
+    if (isAgentArtifactPath(path) && !request.headers.get('makers-conversation-id')) {
+      return context.next({
+        request: {
+          headers: {
+            'makers-conversation-id': DEFAULT_ARTIFACT_CONVERSATION_ID,
+          },
+        },
+      });
+    }
+    return context.next();
+  }
+  if (method === 'GET' && (isArtifactPath(path) || isAgentArtifactPath(path)) && acceptsHtml(request)) {
     return loginPageResponse();
   }
   return jsonResponse({ error: 'unauthorized', reason: 'authentication required' }, 401);

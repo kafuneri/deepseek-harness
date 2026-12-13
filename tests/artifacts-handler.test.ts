@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { handleArtifactDownload } from '../agents/api/artifact.ts'
-import { EDGE_DIRECT_MAX_BYTES, handleArtifactsRequest } from '../edge-functions/lib/artifacts-handler.js'
+import { EDGE_RANGE_MAX_BYTES, handleArtifactsRequest } from '../edge-functions/lib/artifacts-handler.js'
 import { COOKIE_NAME, resolveSessionSecret, signSessionJwt } from '../middleware.js'
 
 const MB = 1024 * 1024
@@ -22,7 +22,19 @@ function createMockBlobStore(initial = new Map<string, string | Uint8Array>()) {
           const buf = typeof raw === 'string' ? Buffer.from(raw, 'utf8') : Buffer.from(raw)
           return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
         }
+        if (options.type === 'stream') {
+          const bytes = typeof raw === 'string' ? new TextEncoder().encode(raw) : new Uint8Array(raw)
+          return new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(bytes)
+              controller.close()
+            },
+          })
+        }
         return typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8')
+      },
+      async getMetadata(key: string) {
+        return data.has(key) ? {} : null
       },
       async setJSON(key: string, value: unknown) {
         data.set(key, JSON.stringify(value))
@@ -256,11 +268,14 @@ test('artifacts handler serves bundle redirects, index.html, directory listing, 
   assert.equal(afterDelGet.status, 404)
 })
 
-test('edge artifacts handler redirects files larger than EDGE_DIRECT_MAX_BYTES (2 MB) without fetching body and returns JSON 500 on unexpected errors', async () => {
+test('edge artifacts handler streams large files (> EDGE_RANGE_MAX_BYTES) via type:stream without arrayBuffer, uses getMetadata on HEAD, and returns JSON 500 on unexpected errors', async () => {
   const env = { ADMIN_PASSWORD: 'test-password', ADMIN_SESSION_SECRET: 'test-secret' }
   const now = 1_760_000_000_000
-  const largeSize = EDGE_DIRECT_MAX_BYTES + 1024
-  const getCalls: string[] = []
+  const largeSize = 20 * MB
+  assert.ok(largeSize > EDGE_RANGE_MAX_BYTES)
+  const getCalls: Array<{ key: string; options: Record<string, unknown> }> = []
+  const metaCalls: string[] = []
+  const streamChunk = new TextEncoder().encode('streamed-20mb-payload')
 
   const manifest = {
     version: 1,
@@ -286,17 +301,31 @@ test('edge artifacts handler redirects files larger than EDGE_DIRECT_MAX_BYTES (
   }
 
   const spyStore = {
-    async get(key: string) {
-      getCalls.push(key)
+    async get(key: string, options: Record<string, unknown> = {}) {
+      getCalls.push({ key, options })
       if (key === 'manifest.json') return manifest
-      throw new Error('Unexpected blob body read in Edge Function!')
+      if (options.type !== 'stream') {
+        throw new Error(`Expected type:'stream' for large blob read, got ${String(options.type)}`)
+      }
+      return new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(streamChunk)
+          controller.close()
+        },
+      })
+    },
+    async getMetadata(key: string) {
+      metaCalls.push(key)
+      return {}
     },
     async setJSON() {},
     async delete() {},
   }
 
   const authHeaders = { authorization: 'Bearer test-password' }
-  const redirectRes = await handleArtifactsRequest(
+
+  // Full GET on 20 MiB file -> 200 direct stream with Accept-Ranges: none and attachment header
+  const streamRes = await handleArtifactsRequest(
     {
       request: new Request(
         'https://example.com/artifacts/20261213-025200-large1/blob-20mb-test.bin?download=1',
@@ -307,12 +336,65 @@ test('edge artifacts handler redirects files larger than EDGE_DIRECT_MAX_BYTES (
     () => spyStore,
     now,
   )
-  assert.equal(redirectRes.status, 307)
-  assert.equal(
-    redirectRes.headers.get('location'),
-    '/api/artifact?id=20261213-025200-large1&path=blob-20mb-test.bin&download=1',
+  assert.equal(streamRes.status, 200)
+  assert.equal(streamRes.headers.get('accept-ranges'), 'none')
+  assert.equal(streamRes.headers.get('content-length'), String(largeSize))
+  assert.match(streamRes.headers.get('content-disposition') || '', /attachment; filename="blob-20mb-test\.bin"/)
+  assert.deepEqual(new Uint8Array(await streamRes.arrayBuffer()), streamChunk)
+  assert.deepEqual(getCalls, [
+    { key: 'manifest.json', options: { type: 'json', consistency: 'strong' } },
+    {
+      key: 'artifacts/20261213-025200-large1/blob-20mb-test.bin',
+      options: { type: 'stream', consistency: 'strong' },
+    },
+  ])
+
+  // HEAD on 20 MiB file -> uses getMetadata, never calls store.get for blob body
+  getCalls.length = 0
+  metaCalls.length = 0
+  const headRes = await handleArtifactsRequest(
+    {
+      request: new Request(
+        'https://example.com/artifacts/20261213-025200-large1/blob-20mb-test.bin?download=1',
+        { method: 'HEAD', headers: authHeaders },
+      ),
+      env,
+    },
+    () => spyStore,
+    now,
   )
-  assert.deepEqual(getCalls, ['manifest.json'])
+  assert.equal(headRes.status, 200)
+  assert.equal(headRes.headers.get('accept-ranges'), 'none')
+  assert.equal(headRes.headers.get('content-length'), String(largeSize))
+  assert.equal(await headRes.text(), '')
+  assert.deepEqual(metaCalls, ['artifacts/20261213-025200-large1/blob-20mb-test.bin'])
+  assert.deepEqual(getCalls, [
+    { key: 'manifest.json', options: { type: 'json', consistency: 'strong' } },
+  ])
+
+  // Range request on > EDGE_RANGE_MAX_BYTES file falls back to 200 OK full stream (never arrayBuffer)
+  getCalls.length = 0
+  const rangeFallbackRes = await handleArtifactsRequest(
+    {
+      request: new Request(
+        'https://example.com/artifacts/20261213-025200-large1/blob-20mb-test.bin',
+        { headers: { ...authHeaders, range: 'bytes=0-1023' } },
+      ),
+      env,
+    },
+    () => spyStore,
+    now,
+  )
+  assert.equal(rangeFallbackRes.status, 200)
+  assert.equal(rangeFallbackRes.headers.get('accept-ranges'), 'none')
+  assert.deepEqual(new Uint8Array(await rangeFallbackRes.arrayBuffer()), streamChunk)
+  assert.deepEqual(getCalls, [
+    { key: 'manifest.json', options: { type: 'json', consistency: 'strong' } },
+    {
+      key: 'artifacts/20261213-025200-large1/blob-20mb-test.bin',
+      options: { type: 'stream', consistency: 'strong' },
+    },
+  ])
 
   const brokenStore = {
     async get() {
@@ -402,6 +484,21 @@ test('agents/api/artifact streams multi-chunk binary payloads, enforces auth, an
   assert.equal(res401.status, 401)
 
   // Cookie auth + multi-chunk GET stream (> 256 KB) + ?download=1 + query fallback
+  const agentGetCalls: Array<{ key: string; options: Record<string, unknown> }> = []
+  const agentMetaCalls: string[] = []
+  const trackedStore = {
+    async get(key: string, options: Record<string, unknown> = {}) {
+      agentGetCalls.push({ key, options })
+      return store.get(key, options)
+    },
+    async getMetadata(key: string) {
+      agentMetaCalls.push(key)
+      return store.getMetadata(key)
+    },
+    setJSON: store.setJSON,
+    delete: store.delete,
+  }
+
   const secret = await resolveSessionSecret(env)
   const jwt = await signSessionJwt(secret, 3600)
   const getRes = await handleArtifactDownload(
@@ -414,7 +511,7 @@ test('agents/api/artifact streams multi-chunk binary payloads, enforces auth, an
       },
       env,
     },
-    { store: store as any, now },
+    { store: trackedStore as any, now },
   )
   assert.equal(getRes.status, 200)
   assert.equal(getRes.headers.get('x-content-type-stream'), 'true')
@@ -423,6 +520,13 @@ test('agents/api/artifact streams multi-chunk binary payloads, enforces auth, an
   assert.match(getRes.headers.get('content-disposition') || '', /attachment; filename="blob-20mb-test\.bin"/)
   const streamed = new Uint8Array(await getRes.arrayBuffer())
   assert.deepEqual(streamed, payloadBytes)
+  assert.deepEqual(agentGetCalls, [
+    { key: 'manifest.json', options: { type: 'json', consistency: 'strong' } },
+    {
+      key: 'artifacts/20261213-025200-7746de/blob-20mb-test.bin',
+      options: { type: 'stream', consistency: 'strong' },
+    },
+  ])
 
   // Bearer auth + Range 206
   const rangeRes = await handleArtifactDownload(
@@ -456,7 +560,9 @@ test('agents/api/artifact streams multi-chunk binary payloads, enforces auth, an
   )
   assert.equal(badRangeRes.status, 416)
 
-  // HEAD returns empty body + X-Artifact-Size
+  // HEAD returns empty body + X-Artifact-Size using getMetadata without reading blob body
+  agentGetCalls.length = 0
+  agentMetaCalls.length = 0
   const headRes = await handleArtifactDownload(
     {
       request: {
@@ -466,11 +572,15 @@ test('agents/api/artifact streams multi-chunk binary payloads, enforces auth, an
       },
       env,
     },
-    { store: store as any, now },
+    { store: trackedStore as any, now },
   )
   assert.equal(headRes.status, 200)
   assert.equal(headRes.headers.get('x-artifact-size'), String(payloadBytes.byteLength))
   assert.equal(await headRes.text(), '')
+  assert.deepEqual(agentMetaCalls, ['artifacts/20261213-025200-7746de/blob-20mb-test.bin'])
+  assert.deepEqual(agentGetCalls, [
+    { key: 'manifest.json', options: { type: 'json', consistency: 'strong' } },
+  ])
 
   // Expired -> 404, traversal -> 400
   const expRes = await handleArtifactDownload(

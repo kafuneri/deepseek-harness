@@ -1,4 +1,4 @@
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
 
 export const DSH_BLOB_STORE_NAME = 'dsh-storage'
@@ -18,6 +18,10 @@ export interface BlobStoreLike {
     key: string,
     options?: { type?: 'text' | 'json' | 'arrayBuffer' | 'blob' | 'stream'; consistency?: 'eventual' | 'strong' },
   ): Promise<any>
+  getMetadata?(
+    key: string,
+    options?: { consistency?: 'eventual' | 'strong' },
+  ): Promise<{ cacheControl?: string; contentType?: string; etag?: string; headers?: Record<string, string> } | null>
   set(key: string, value: BlobInput, options?: { cacheControl?: string | null }): Promise<void>
   setJSON(key: string, value: unknown, options?: { cacheControl?: string | null }): Promise<void>
   delete(key: string): Promise<void>
@@ -261,6 +265,17 @@ export function createLocalFileBlobStore(rootDir: string): BlobStoreLike {
           })
         }
         return buf.toString('utf8')
+      } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+          return null
+        }
+        throw error
+      }
+    },
+    async getMetadata(key) {
+      try {
+        await stat(resolveKeyPath(key))
+        return {}
       } catch (error) {
         if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
           return null

@@ -11,7 +11,7 @@ const MANIFEST_KEY = 'manifest.json';
 
 const TOTAL_SOFT_QUOTA_BYTES = 300 * 1024 * 1024;
 const SESSIONS_SOFT_QUOTA_BYTES = 200 * 1024 * 1024;
-export const EDGE_DIRECT_MAX_BYTES = 2 * 1024 * 1024;
+export const EDGE_RANGE_MAX_BYTES = 512 * 1024;
 
 function utf8ToBytes(str) {
   return new TextEncoder().encode(str);
@@ -318,26 +318,11 @@ function parseByteRange(rangeHeader, totalLength) {
 }
 
 async function serveBlobFile(store, artifactId, fileEntry, relPath, request, method, download) {
-  if (Number(fileEntry.bytes) > EDGE_DIRECT_MAX_BYTES) {
-    const location = `/api/artifact?id=${encodeURIComponent(artifactId)}&path=${encodeURIComponent(relPath)}${download ? '&download=1' : ''}`;
-    return new Response(null, {
-      status: 307,
-      headers: {
-        Location: location,
-        'Cache-Control': 'no-store',
-      },
-    });
-  }
-
-  const ab = await store.get(fileEntry.blobKey, { type: 'arrayBuffer', consistency: 'strong' });
-  if (!ab) {
-    return jsonResponse({ error: 'not_found', message: 'Artifact blob object missing' }, 404);
-  }
-
-  const totalLength = ab.byteLength;
+  const fileSize = Math.max(0, Number(fileEntry.bytes) || 0);
+  const supportsRange = fileSize > 0 && fileSize <= EDGE_RANGE_MAX_BYTES;
   const headers = {
     'Content-Type': fileEntry.contentType || 'application/octet-stream',
-    'Accept-Ranges': 'bytes',
+    'Accept-Ranges': supportsRange ? 'bytes' : 'none',
     'Cache-Control': 'private, max-age=300',
     'X-Content-Type-Options': 'nosniff',
   };
@@ -345,35 +330,68 @@ async function serveBlobFile(store, artifactId, fileEntry, relPath, request, met
     headers['Content-Disposition'] = buildAttachmentDisposition(relPath);
   }
 
-  const rangeHeader = request.headers.get('range');
-  if (rangeHeader && totalLength > 0) {
-    const parsed = parseByteRange(rangeHeader, totalLength);
-    if (parsed.invalid) {
-      return new Response(null, {
-        status: 416,
-        headers: {
-          ...headers,
-          'Content-Range': `bytes */${totalLength}`,
-        },
-      });
+  if (method === 'HEAD') {
+    if (typeof store.getMetadata === 'function') {
+      const meta = await store.getMetadata(fileEntry.blobKey, { consistency: 'strong' });
+      if (!meta) {
+        return jsonResponse({ error: 'not_found', message: 'Artifact blob object missing' }, 404);
+      }
+    } else if (supportsRange) {
+      const ab = await store.get(fileEntry.blobKey, { type: 'arrayBuffer', consistency: 'strong' });
+      if (!ab) {
+        return jsonResponse({ error: 'not_found', message: 'Artifact blob object missing' }, 404);
+      }
     }
-    const { start, end } = parsed;
-    const chunkLen = end - start + 1;
-    return new Response(method === 'HEAD' ? null : ab.slice(start, end + 1), {
-      status: 206,
+    return new Response(null, {
+      status: 200,
       headers: {
         ...headers,
-        'Content-Range': `bytes ${start}-${end}/${totalLength}`,
-        'Content-Length': String(chunkLen),
+        'Content-Length': String(fileSize),
       },
     });
   }
 
-  return new Response(method === 'HEAD' ? null : ab, {
+  const rangeHeader = request.headers.get('range');
+  if (rangeHeader && supportsRange) {
+    const ab = await store.get(fileEntry.blobKey, { type: 'arrayBuffer', consistency: 'strong' });
+    if (!ab) {
+      return jsonResponse({ error: 'not_found', message: 'Artifact blob object missing' }, 404);
+    }
+    const totalLength = ab.byteLength;
+    if (totalLength > 0) {
+      const parsed = parseByteRange(rangeHeader, totalLength);
+      if (parsed.invalid) {
+        return new Response(null, {
+          status: 416,
+          headers: {
+            ...headers,
+            'Content-Range': `bytes */${totalLength}`,
+          },
+        });
+      }
+      const { start, end } = parsed;
+      const chunkLen = end - start + 1;
+      return new Response(ab.slice(start, end + 1), {
+        status: 206,
+        headers: {
+          ...headers,
+          'Content-Range': `bytes ${start}-${end}/${totalLength}`,
+          'Content-Length': String(chunkLen),
+        },
+      });
+    }
+  }
+
+  const stream = await store.get(fileEntry.blobKey, { type: 'stream', consistency: 'strong' });
+  if (!stream) {
+    return jsonResponse({ error: 'not_found', message: 'Artifact blob object missing' }, 404);
+  }
+
+  return new Response(stream, {
     status: 200,
     headers: {
       ...headers,
-      'Content-Length': String(totalLength),
+      ...(fileSize > 0 ? { 'Content-Length': String(fileSize) } : {}),
     },
   });
 }

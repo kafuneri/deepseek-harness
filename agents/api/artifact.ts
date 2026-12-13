@@ -133,13 +133,6 @@ export async function handleArtifactDownload(
       return jsonError({ error: 'not_found', message: 'File not found in artifact bundle' }, 404)
     }
 
-    const rawBytes = await store.get(fileEntry.blobKey, { type: 'arrayBuffer', consistency: 'strong' })
-    const bytes = toUint8Array(rawBytes)
-    if (!bytes) {
-      return jsonError({ error: 'not_found', message: 'Artifact blob object missing' }, 404)
-    }
-
-    const totalLength = bytes.byteLength
     const headers = new Headers({
       'content-type': fileEntry.contentType || 'application/octet-stream',
       'accept-ranges': 'bytes',
@@ -150,9 +143,45 @@ export async function handleArtifactDownload(
       headers.set('content-disposition', buildAttachmentDisposition(relPath))
     }
 
+    const rangeHeader = readHeader(context?.request?.headers, 'range')
+
+    if (method === 'HEAD' && !rangeHeader && typeof store.getMetadata === 'function') {
+      const meta = await store.getMetadata(fileEntry.blobKey, { consistency: 'strong' })
+      if (!meta) {
+        return jsonError({ error: 'not_found', message: 'Artifact blob object missing' }, 404)
+      }
+      headers.set('x-artifact-size', String(fileEntry.bytes))
+      return new Response(null, { status: 200, headers })
+    }
+
+    if (method === 'GET' && !rangeHeader) {
+      const stream = await store.get(fileEntry.blobKey, { type: 'stream', consistency: 'strong' })
+      if (stream === null || stream === undefined) {
+        return jsonError({ error: 'not_found', message: 'Artifact blob object missing' }, 404)
+      }
+      if (typeof (stream as ReadableStream).getReader === 'function') {
+        headers.set('x-artifact-size', String(fileEntry.bytes))
+        headers.set('x-content-type-stream', 'true')
+        return new Response(stream as ReadableStream, { status: 200, headers })
+      }
+      const bytes = toUint8Array(stream)
+      if (!bytes) {
+        return jsonError({ error: 'not_found', message: 'Artifact blob object missing' }, 404)
+      }
+      headers.set('x-artifact-size', String(bytes.byteLength))
+      headers.set('x-content-type-stream', 'true')
+      return new Response(chunkedBinaryStream(bytes), { status: 200, headers })
+    }
+
+    const rawBytes = await store.get(fileEntry.blobKey, { type: 'arrayBuffer', consistency: 'strong' })
+    const bytes = toUint8Array(rawBytes)
+    if (!bytes) {
+      return jsonError({ error: 'not_found', message: 'Artifact blob object missing' }, 404)
+    }
+
+    const totalLength = bytes.byteLength
     let status = 200
     let payload = bytes
-    const rangeHeader = readHeader(context?.request?.headers, 'range')
     if (rangeHeader && totalLength > 0) {
       const parsed = parseByteRange(rangeHeader, totalLength)
       if (parsed.invalid) {
