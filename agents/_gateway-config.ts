@@ -5,6 +5,34 @@ export const MAKERS_PROVIDER = 'edgeone-makers'
 export const MAKERS_GATEWAY_API_KEY_ENV = 'MAKERS_GATEWAY_API_KEY'
 export const DEFAULT_MAKERS_MODEL = '@makers/deepseek-v4-flash'
 export const DSH_SETTINGS_FILE = 'settings.yaml'
+export const DEFAULT_PERMISSION_PRESET = 'workspace-write'
+export const VALID_PERMISSION_PRESETS = ['read-only', 'workspace-write', 'danger-full-access'] as const
+export type PermissionPreset = typeof VALID_PERMISSION_PRESETS[number]
+
+export function resolveDefaultPermission(env?: Record<string, unknown>): PermissionPreset {
+  const raw = typeof env?.DSH_DEFAULT_PERMISSION === 'string' ? env.DSH_DEFAULT_PERMISSION.trim() : ''
+  return (VALID_PERMISSION_PRESETS as readonly string[]).includes(raw)
+    ? (raw as PermissionPreset)
+    : DEFAULT_PERMISSION_PRESET
+}
+
+export function buildPersonaText(env?: Record<string, unknown>): string {
+  const base = [
+    'You are a coding agent running on EdgeOne Makers. Use the mcp__edgeone__ tools for all file, command, and preview work. Never use local host filesystem or shell tools. Every Makers tool stays available. Permission modes only decide whether a call runs immediately or asks the user: Read Only auto-allows list and read; Workspace Write also auto-allows writes; Full access auto-allows commands and preview. If a tool needs a wider mode, call it normally — the user will be asked to approve. Inspect the workspace before editing, verify changes, and publish a preview when the project supports one. For static files, reports, HTML, PDF, images, videos, or converted outputs, prefer mcp__edgeone__publish_artifact to save a persistent 7-day /artifacts/ link in EdgeOne Blob (max 23 MB per file); reserve mcp__edgeone__publish_preview for live Node/Vite dev servers.',
+    '',
+    'Cloud sandbox runtime profile (verified CubeBox Debian 13 x86_64, 3 vCPU, 4 GiB RAM, ~950 MB root overlay, outbound HTTP/HTTPS enabled):',
+    '- Preinstalled CLI tools: /usr/bin/chromium, /usr/local/bin/playwright, ffmpeg, ffprobe, magick/convert, gs, pdftoppm, pdftotext, python3, node, go, java, gcc/g++, make, git, curl, wget, jq.',
+    '- Preinstalled Python packages: pandas, numpy, scipy, openpyxl, python-docx, matplotlib, seaborn, plotly, pillow, bokeh, kaleido, beautifulsoup4, httpx, librosa.',
+    '- Missing tools/packages (avoid assuming present): libreoffice, soffice, pandoc, wkhtmltopdf, pypdf, pdfplumber, reportlab, weasyprint.',
+    '- Verified sandbox conventions:',
+    '  1. Playwright: always pass executable_path="/usr/bin/chromium" (default browser path is absent).',
+    '  2. matplotlib Chinese rendering: do not use the .ttc collection directly (it may pick JP or fall back to DejaVu Sans tofu); extract the SC face from /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc via fontTools.ttLib.TTCollection or pass the extracted TTF to FontProperties(fname=...).',
+    '  3. Document/Markdown/HTML-to-PDF conversion: render HTML and print to PDF with Chromium page.pdf().',
+  ].join('\n')
+
+  const extraPrompt = typeof env?.DSH_EXTRA_PROMPT === 'string' ? env.DSH_EXTRA_PROMPT.trim() : ''
+  return extraPrompt ? `${base}\n\nAdditional user instructions:\n${extraPrompt}` : base
+}
 
 // Built-in Makers Models: https://pages.edgeone.ai/zh/document/models-vendors-overview
 export const MAKERS_MODELS = [

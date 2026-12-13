@@ -61,8 +61,12 @@ function eventStream(context: any, kind: 'mux' | 'host'): Response {
           try { controller.enqueue(encoder.encode(': connected\n\n')) } catch { close() }
         })
         socket.on('message', data => {
-          if (kind === 'mux') sidecar?.scheduleSync(3_500)
-          try { controller.enqueue(encoder.encode(`data: ${data.toString()}\n\n`)) } catch { close() }
+          const payload = data.toString()
+          if (kind === 'mux') {
+            const fastFlush = /"(?:turn\/(?:completed|failed|cancelled)|session\/idle)"/.test(payload)
+            sidecar?.scheduleSync(fastFlush ? 600 : 3_500)
+          }
+          try { controller.enqueue(encoder.encode(`data: ${payload}\n\n`)) } catch { close() }
         })
         socket.once('error', streamError)
         socket.once('close', () => {
@@ -154,10 +158,13 @@ const SETTINGS_WRITE_PATHS = new Set([
 const SESSION_MUTATING_PATHS = new Set([
   ...SETTINGS_WRITE_PATHS,
   '/api/session.create',
+  '/api/session.prompt',
+  '/api/session.selectModel',
   '/api/session.rename',
   '/api/session.fork',
   '/api/session.cancel',
   '/api/workspace.archiveSession',
+  '/api/workspace.delete',
   '/api/workspace.insertSessionBefore',
   '/api/workspace.rename',
   '/api/messageFeedback/put',

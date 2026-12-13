@@ -59,9 +59,13 @@
   * **跨设备对话同步**：前端固定单人工作区 `conversation_id = "dsh-admin-workspace"`；sidecar 启动时从 Blob 恢复 `$DSH_HOME`（`sessions/**/*.jsonl.zstd`、`storages/*.json`、`settings.yaml`），对话流式消息防抖 + 最大 30s 检查点 + 退出前 `flushSync` 增量同步回 Blob。
   * **沙箱产物持久化与大文件流式下载**：MCP 工具 `mcp__edgeone__publish_artifact` 支持沙箱 `curl PUT` 预签名直传（或兜底写入）；升级 `@edgeone/pages-blob` 至 `0.0.21`，主通道 Edge Function（`edge-functions/artifacts/`）通过原生 `ReadableStream` 零拷贝透传突破 1 MB `OverSize` 限制（`<= 512 KB` 保留字节 `Range`），备用通道 `/api/artifact` 由 `middleware.js` 自动注入 `makers-conversation-id` 请求头。20 MiB 二进制文件上传与下载均已线上实测通过。
 
-* [x] **DSH 基座去耦合与「模型与存储」看板**
+* [x] **DSH 基座去耦合与「模型与存储」看板**（commit `2235133`）
   * **多模型与 `:think` 独占目录（`agents/_gateway-config.ts`、`_dsh-web-sidecar.ts`、`_gateway-proxy.ts`）**：按 `,` 拆分 `AI_GATEWAY_MODEL`、支持 `:think` 手动后缀（大小写不敏感）开启 `Off`/`High` 思考开关、非空时仅显示配置模型（不再混入 7 个 `MAKERS_MODELS`）、`settings.yaml` 失效默认模型自动迁移、支持 `AI_GATEWAY_NAME` 或网关域名自动映射展示名称。
   * **设置页「模型与存储」双卡片（`edge-functions/lib/artifacts-handler.js`、`scripts/prepare-dsh-web.mjs`）**：扩展纯 Edge Function 接口 `GET /artifacts/?format=json` 返回 `sessionsCount`/`stateCount` 与脱敏 `gateway` 摘要（不含 API Key）；将设置页重命名为「模型与存储 / Models & Storage」，同源直拉渲染网关/模型列表与 `dsh-storage`（300 MB 软配额）双色用量条及 `/artifacts/` 跳转入口（不做跨会话 Token 累计统计）。
+* [x] **基座稳定性加固、个人化打磨与一键休眠沙箱**
+  * **4 项底层稳定性修复**：`withManifestLock` + 上传后重读合并彻底消除 `manifest.json` 并发覆盖竞态；`syncDshHomeToBlob` 支持安全反向同步删除已移除的会话文件；注册 `SIGTERM` 退出前强制全量落盘并在回合结束事件（`turn/completed` 等）与 `prompt`/`selectModel`/`workspace.delete` 上缩短同步延迟；`publish_artifact` 扫描目录时自动跳过 0 字节空文件并记录在 `skippedEmptyFiles`。
+  * **个人化体验优化**：移除腾讯/Makers 官方推广横幅与「联系我们」弹窗，顶栏精简为**「产物仓库 / 休眠沙箱 / 退出登录」**（支持亮暗主题与窄屏折叠）；将实测 CubeBox 沙箱环境档案与避坑点（Chromium 路径、`matplotlib` `.ttc` SC 字体提取、HTML/Docx→PDF）注入内置 `persona`，并支持 `DSH_EXTRA_PROMPT` 与 `DSH_DEFAULT_PERMISSION`；升级 `/artifacts/` 产物管理页（自定义弹窗/Toast、复制直链/复制下载、`DELETE /artifacts/?expired=1` 一键清理过期、退出登录入口）；登录接口失败默认增加 `600ms` 微延时防爆破。
+  * **一键保存并休眠沙箱**：`POST /stop` 支持 `kill_sandbox: true`（同步会话与设置 → 停止 sidecar → `context.sandbox.kill()`）；`middleware.js` 为 `/stop` 自动补全 `makers-conversation-id` 并新增受鉴权保护的纯 Edge 休眠页 `/_auth/hibernated`（彻底断开前端 SSE 长连接，随时一键唤醒）。
 
 ---
 

@@ -305,6 +305,17 @@ export function createLocalFileBlobStore(rootDir: string): BlobStoreLike {
 
 let cachedStorePromise: Promise<BlobStoreLike | null> | null = null
 let warnedStoreUnavailable = false
+let manifestLockTail: Promise<void> = Promise.resolve()
+
+/** Serialize in-process manifest.json read-modify-write operations so slow uploads cannot clobber concurrent writes. */
+export async function withManifestLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = manifestLockTail.then(() => fn())
+  manifestLockTail = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return await run
+}
 
 function warnOnce(error: unknown): void {
   if (warnedStoreUnavailable) return

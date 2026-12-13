@@ -533,15 +533,168 @@ function sharedShellStyles() {
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; }
     .btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer; text-decoration: none; }
-    .btn:hover { border-color: var(--accent); text-decoration: none; }
+    .btn:hover:not(:disabled) { border-color: var(--accent); text-decoration: none; }
+    .btn:disabled { opacity: .55; cursor: wait; }
     .btn-danger { color: var(--danger); }
+    .btn-danger-solid { border-color: var(--danger); background: var(--danger); color: #fff; font-weight: 600; }
+    .btn-primary-solid { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
     .files { list-style: none; padding: 0; margin: 10px 0 0; }
-    .files li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13.5px; }
+    .files li { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13.5px; }
     .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .modal-backdrop { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 20px; background: rgba(15, 17, 23, .46); backdrop-filter: blur(2px); }
+    .modal-backdrop[hidden] { display: none !important; }
+    .modal-card { width: min(440px, 100%); background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px 22px; box-shadow: 0 22px 60px rgba(0,0,0,.28); }
+    .modal-card h2 { margin: 0 0 8px; font-size: 17px; }
+    .modal-card p { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; line-height: 1.6; overflow-wrap: anywhere; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+    #toast { position: fixed; right: 20px; bottom: 20px; z-index: 10000; padding: 9px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 13px; box-shadow: 0 12px 32px rgba(0,0,0,.18); }
+    #toast[hidden] { display: none !important; }
+    #toast[data-kind="error"] { border-color: var(--danger); color: var(--danger); }
   </style>`;
 }
 
-function renderDashboardHtml(quota, activeArtifacts, now) {
+function sharedUiScaffoldAndScript() {
+  return `
+  <div id="confirm-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-body"></p>
+      <div class="modal-actions">
+        <button id="confirm-cancel" class="btn" type="button">取消</button>
+        <button id="confirm-ok" class="btn" type="button">确认</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <script>
+    (() => {
+      const modal = document.getElementById('confirm-modal');
+      const titleEl = document.getElementById('confirm-title');
+      const bodyEl = document.getElementById('confirm-body');
+      const cancelBtn = document.getElementById('confirm-cancel');
+      const okBtn = document.getElementById('confirm-ok');
+      const toastEl = document.getElementById('toast');
+      let pendingAction = null;
+      let toastTimer = 0;
+
+      const showToast = (msg, kind = 'ok') => {
+        if (!toastEl) return;
+        toastEl.textContent = msg;
+        toastEl.dataset.kind = kind;
+        toastEl.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2600);
+      };
+
+      const closeModal = () => {
+        if (!modal) return;
+        modal.hidden = true;
+        okBtn.disabled = false;
+        pendingAction = null;
+      };
+
+      const openConfirm = ({ title, body, okText, danger, onConfirm }) => {
+        titleEl.textContent = title;
+        bodyEl.textContent = body;
+        okBtn.textContent = okText;
+        okBtn.className = danger ? 'btn btn-danger-solid' : 'btn btn-primary-solid';
+        okBtn.disabled = false;
+        pendingAction = onConfirm;
+        modal.hidden = false;
+        okBtn.focus();
+      };
+
+      const copyText = async (text) => {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch {
+            // Fall through to execCommand fallback
+          }
+        }
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          const copied = document.execCommand('copy');
+          ta.remove();
+          return copied;
+        } catch {
+          return false;
+        }
+      };
+
+      cancelBtn?.addEventListener('click', closeModal);
+      modal?.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modal && !modal.hidden) closeModal(); });
+
+      okBtn?.addEventListener('click', async () => {
+        if (!pendingAction) return;
+        okBtn.disabled = true;
+        try {
+          await pendingAction();
+          closeModal();
+        } catch (err) {
+          okBtn.disabled = false;
+          showToast(err instanceof Error ? err.message : String(err), 'error');
+        }
+      });
+
+      document.addEventListener('click', async (e) => {
+        const copyBtn = e.target.closest('[data-copy-path]');
+        if (copyBtn) {
+          const rel = copyBtn.getAttribute('data-copy-path') || '';
+          const ok = await copyText(location.origin + rel);
+          showToast(ok ? '已复制链接到剪贴板' : '复制失败，请手动复制', ok ? 'ok' : 'error');
+          return;
+        }
+        const delBtn = e.target.closest('[data-delete-id]');
+        if (delBtn) {
+          const id = delBtn.getAttribute('data-delete-id') || '';
+          openConfirm({
+            title: '删除产物',
+            body: '确认从 EdgeOne Blob 永久删除产物「' + id + '」？此操作不可恢复。',
+            okText: '确认删除',
+            danger: true,
+            onConfirm: async () => {
+              const res = await fetch('/artifacts/' + encodeURIComponent(id), { method: 'DELETE' });
+              if (!res.ok) throw new Error('删除失败: HTTP ' + res.status);
+              location.reload();
+            },
+          });
+          return;
+        }
+        const purgeBtn = e.target.closest('[data-purge-expired]');
+        if (purgeBtn) {
+          const count = Number(purgeBtn.getAttribute('data-purge-expired') || '0');
+          if (count <= 0) {
+            showToast('暂无过期产物需要清理');
+            return;
+          }
+          openConfirm({
+            title: '清理过期产物',
+            body: '发现 ' + count + ' 个已过期的产物记录及对应 Blob 对象，是否立即清理释放空间？',
+            okText: '立即清理',
+            danger: false,
+            onConfirm: async () => {
+              const res = await fetch('/artifacts/?expired=1', { method: 'DELETE' });
+              if (!res.ok) throw new Error('清理失败: HTTP ' + res.status);
+              const data = await res.json().catch(() => ({}));
+              showToast('已清理 ' + (data.purged ?? count) + ' 个过期产物');
+              setTimeout(() => location.reload(), 500);
+            },
+          });
+        }
+      });
+    })();
+  </script>`;
+}
+
+function renderDashboardHtml(quota, activeArtifacts, expiredCount, now) {
   const sessPct = Math.min(100, (quota.sessionsTotalBytes / quota.totalQuotaBytes) * 100).toFixed(2);
   const artPct = Math.min(100 - Number(sessPct), (quota.artifactsBytes / quota.totalQuotaBytes) * 100).toFixed(2);
 
@@ -556,7 +709,11 @@ function renderDashboardHtml(quota, activeArtifacts, now) {
           const href = `/artifacts/${encodeURIComponent(item.id)}/${encodePathSegments(file.relPath)}`;
           return `<li>
             <span><a href="${href}">${escapeHtml(file.relPath)}</a> <span class="muted">(${formatBytes(file.bytes)})</span></span>
-            <span><a class="btn" href="${href}?download=1">下载</a></span>
+            <span style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn" type="button" data-copy-path="${escapeHtml(href)}">复制直链</button>
+              <button class="btn" type="button" data-copy-path="${escapeHtml(href)}?download=1">复制下载</button>
+              <a class="btn" href="${href}?download=1">下载</a>
+            </span>
           </li>`;
         }).join('');
         return `<section class="card" data-id="${escapeHtml(item.id)}">
@@ -567,12 +724,14 @@ function renderDashboardHtml(quota, activeArtifacts, now) {
             </div>
             <div style="display:flex;gap:8px">
               <a class="btn" href="${entryHref}">打开</a>
-              <button class="btn btn-danger" type="button" onclick="delArtifact('${escapeHtml(item.id)}')">删除</button>
+              <button class="btn btn-danger" type="button" data-delete-id="${escapeHtml(item.id)}">删除</button>
             </div>
           </div>
           <ul class="files">${fileRows}</ul>
         </section>`;
       }).join('');
+
+  const purgeLabel = expiredCount > 0 ? `清理过期 (${expiredCount})` : '清理过期';
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -589,7 +748,11 @@ function renderDashboardHtml(quota, activeArtifacts, now) {
         <h1>持久化产物仓库 <span class="pill">7 天有效期</span></h1>
         <div class="muted" style="margin-top:4px">dsh-storage 统一配额：对话上限 200 MB + 产物动态余量，合计软上限 300 MB</div>
       </div>
-      <a class="btn" href="/">返回工作台</a>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" type="button" data-purge-expired="${String(expiredCount)}">${purgeLabel}</button>
+        <a class="btn" href="/">返回工作台</a>
+        <a class="btn" href="/_auth/logout">退出登录</a>
+      </div>
     </div>
     <section class="card">
       <div class="row">
@@ -603,14 +766,7 @@ function renderDashboardHtml(quota, activeArtifacts, now) {
     </section>
     ${cardsHtml}
   </main>
-  <script>
-    async function delArtifact(id) {
-      if (!confirm('确认从 Blob 删除产物 ' + id + '？')) return;
-      const res = await fetch('/artifacts/' + encodeURIComponent(id), { method: 'DELETE' });
-      if (res.ok) location.reload();
-      else alert('删除失败: HTTP ' + res.status);
-    }
-  </script>
+  ${sharedUiScaffoldAndScript()}
 </body>
 </html>`;
 }
@@ -618,12 +774,15 @@ function renderDashboardHtml(quota, activeArtifacts, now) {
 function renderBundleIndexHtml(entry, now) {
   const files = Array.isArray(entry.files) ? entry.files : [];
   const fileRows = files.map(file => {
-    const href = encodePathSegments(file.relPath);
+    const relHref = encodePathSegments(file.relPath);
+    const absHref = `/artifacts/${encodeURIComponent(entry.id)}/${relHref}`;
     return `<li>
-      <span><a href="${href}">${escapeHtml(file.relPath)}</a> <span class="muted">(${formatBytes(file.bytes)} · ${escapeHtml(file.contentType || 'application/octet-stream')})</span></span>
-      <span style="display:flex;gap:8px">
-        <a class="btn" href="${href}">查看</a>
-        <a class="btn" href="${href}?download=1">下载</a>
+      <span><a href="${relHref}">${escapeHtml(file.relPath)}</a> <span class="muted">(${formatBytes(file.bytes)} · ${escapeHtml(file.contentType || 'application/octet-stream')})</span></span>
+      <span style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn" type="button" data-copy-path="${escapeHtml(absHref)}">复制直链</button>
+        <button class="btn" type="button" data-copy-path="${escapeHtml(absHref)}?download=1">复制下载</button>
+        <a class="btn" href="${relHref}">查看</a>
+        <a class="btn" href="${relHref}?download=1">下载</a>
       </span>
     </li>`;
   }).join('');
@@ -643,7 +802,7 @@ function renderBundleIndexHtml(entry, now) {
         <h1>${escapeHtml(entry.title || entry.id)} <span class="pill">剩余 ${formatRemainingTtl(entry.expiresAt, now)}</span></h1>
         <div class="muted" style="margin-top:4px">共 ${files.length} 个文件 · 总大小 ${formatBytes(entry.totalBytes)} · 过期时间 ${escapeHtml(new Date(entry.expiresAt).toISOString())}</div>
       </div>
-      <div style="display:flex;gap:8px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
         <a class="btn" href="/artifacts/">所有产物</a>
         <a class="btn" href="/">返回工作台</a>
       </div>
@@ -652,6 +811,7 @@ function renderBundleIndexHtml(entry, now) {
       <ul class="files" style="margin-top:0">${fileRows}</ul>
     </section>
   </main>
+  ${sharedUiScaffoldAndScript()}
 </body>
 </html>`;
 }
@@ -703,13 +863,34 @@ export async function handleArtifactsRequest(context, getBlobStore, now = Date.n
     const manifest = normalizeManifestForRead(rawManifest);
 
     if (route.kind === 'list') {
+      if (method === 'DELETE') {
+        if (url.searchParams.get('expired') !== '1') {
+          return jsonResponse({ error: 'method_not_allowed' }, 405);
+        }
+        let purged = 0;
+        for (const [id, entry] of Object.entries(manifest.artifacts)) {
+          if (!entry || Number(entry.expiresAt) <= now) {
+            const files = Array.isArray(entry?.files) ? entry.files : [];
+            await Promise.allSettled(files.map(file => store.delete(file.blobKey)));
+            delete manifest.artifacts[id];
+            purged += 1;
+          }
+        }
+        if (purged > 0) {
+          manifest.updatedAt = now;
+          await store.setJSON(MANIFEST_KEY, manifest, { cacheControl: 'no-store' });
+        }
+        return jsonResponse({ ok: true, purged }, 200);
+      }
       if (method !== 'GET' && method !== 'HEAD') {
         return jsonResponse({ error: 'method_not_allowed' }, 405);
       }
       const quota = computeQuota(manifest);
-      const active = Object.values(manifest.artifacts)
+      const allArtifacts = Object.values(manifest.artifacts);
+      const active = allArtifacts
         .filter(item => item && Number(item.expiresAt) > now)
         .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+      const expiredCount = allArtifacts.length - active.length;
 
       const wantsJson = url.searchParams.get('format') === 'json'
         || (request.headers.get('accept') || '').toLowerCase().includes('application/json');
@@ -731,7 +912,7 @@ export async function handleArtifactsRequest(context, getBlobStore, now = Date.n
         );
       }
 
-      const html = renderDashboardHtml(quota, active, now);
+      const html = renderDashboardHtml(quota, active, expiredCount, now);
       return new Response(method === 'HEAD' ? null : html, {
         status: 200,
         headers: {

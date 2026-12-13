@@ -8,10 +8,12 @@ import {
   DSH_SETTINGS_FILE,
   MAKERS_GATEWAY_API_KEY_ENV,
   MAKERS_PROVIDER,
+  buildPersonaText,
   ensureMakersDefaultModelSettings,
   makersModelCatalog,
   modelYaml,
   resolveDefaultModel,
+  resolveDefaultPermission,
   resolveGatewayDisplayName,
   shouldDefaultReasoningOff,
   type MakersModel,
@@ -187,6 +189,8 @@ async function writeProfilePatch(
     defaultModel: string
     catalog: MakersModel[]
     gatewayDisplayName: string
+    personaText: string
+    defaultPermission: string
   },
 ): Promise<void> {
   await mkdir(join(home, 'profiles', 'web'), { recursive: true })
@@ -206,8 +210,7 @@ async function writeProfilePatch(
     '- id: persona',
     "  name: '@deepseek-ai/dsh-persona'",
     '  config:',
-    '    text: >-',
-    '      You are a coding agent running on EdgeOne Makers. Use the mcp__edgeone__ tools for all file, command, and preview work. Never use local host filesystem or shell tools. Every Makers tool stays available. Permission modes only decide whether a call runs immediately or asks the user: Read Only auto-allows list and read; Workspace Write also auto-allows writes; Full access auto-allows commands and preview. If a tool needs a wider mode, call it normally — the user will be asked to approve. Inspect the workspace before editing, verify changes, and publish a preview when the project supports one. For static files, reports, HTML, PDF, images, videos, or converted outputs, prefer mcp__edgeone__publish_artifact to save a persistent 7-day /artifacts/ link in EdgeOne Blob (max 23 MB per file); reserve mcp__edgeone__publish_preview for live Node/Vite dev servers.',
+    `    text: ${JSON.stringify(options.personaText)}`,
     '',
     '- id: makers-mcp-permission',
     '  name: ./makers-mcp-permission.mjs',
@@ -226,7 +229,7 @@ async function writeProfilePatch(
     '',
     '- id: permission',
     '  config:',
-    '    defaultPreset: workspace-write',
+    `    defaultPreset: ${options.defaultPermission}`,
     '    presets:',
     '      read-only:',
     '        sandbox: read-only',
@@ -330,6 +333,7 @@ async function waitForReady(child: ChildProcess, port: number): Promise<void> {
 }
 
 async function startSidecar(context: any, conversationId: string): Promise<DshWebSidecar> {
+  ensureSigtermFlushHook()
   const contextRef = { current: context }
   const [port, gateway, mcp] = await Promise.all([
     freePort(),
@@ -342,6 +346,8 @@ async function startSidecar(context: any, conversationId: string): Promise<DshWe
   const catalog = makersModelCatalog(rawModelEnv)
   const defaultModel = resolveDefaultModel(rawModelEnv)
   const gatewayDisplayName = resolveGatewayDisplayName(context?.env)
+  const personaText = buildPersonaText(context?.env)
+  const defaultPermission = resolveDefaultPermission(context?.env)
   const deepseekApiKey = envString(context, 'DEEPSEEK_API_KEY')
   const deepseekBaseUrl = envString(context, 'DEEPSEEK_BASE_URL')
   await mkdir(workspacePath, { recursive: true })
@@ -356,6 +362,8 @@ async function startSidecar(context: any, conversationId: string): Promise<DshWe
     defaultModel,
     catalog,
     gatewayDisplayName,
+    personaText,
+    defaultPermission,
   })
   const fingerprints = restored.fingerprints
 
@@ -511,6 +519,41 @@ export async function getDshWebSidecar(context: any): Promise<DshWebSidecar> {
   sidecar.lastUsedAt = Date.now()
   sidecar.updateContext(context)
   return sidecar
+}
+
+export async function flushAllSidecars(timeoutMs = 5_000): Promise<void> {
+  const entries = [...sidecars.values()]
+  if (entries.length === 0) return
+  const flushWork = Promise.allSettled(entries.map(async pending => {
+    const sidecar = await Promise.race([
+      pending.catch(() => null),
+      Promise.resolve(null),
+    ])
+    if (!sidecar) return
+    await snapshotDshSettingsYaml(sidecar.context, sidecar.conversationId, sidecar.home)
+    await sidecar.flushSync()
+  }))
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      flushWork,
+      new Promise<void>(resolve => {
+        timer = setTimeout(resolve, Math.max(100, timeoutMs))
+        timer.unref?.()
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+let sigtermHookRegistered = false
+function ensureSigtermFlushHook(): void {
+  if (sigtermHookRegistered) return
+  sigtermHookRegistered = true
+  process.once('SIGTERM', () => {
+    void flushAllSidecars().catch(() => {})
+  })
 }
 
 export async function stopDshWebSidecar(conversationId: string): Promise<boolean> {

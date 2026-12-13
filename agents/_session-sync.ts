@@ -9,6 +9,7 @@ import {
   SINGLE_SESSION_MAX_BYTES,
   SINGLE_STATE_MAX_BYTES,
   toArrayBuffer,
+  withManifestLock,
   type BlobStoreLike,
   type QuotaStats,
   type SessionManifestEntry,
@@ -29,6 +30,7 @@ export interface SyncResult {
   synced: boolean
   uploadedSessions: number
   uploadedState: number
+  deletedSessions: number
   skippedTooLarge: number
   stats: QuotaStats | null
 }
@@ -264,7 +266,7 @@ export async function syncDshHomeToBlob(
   context: any,
   home: string,
   fingerprints: SyncedFileFingerprint,
-  options?: { store?: BlobStoreLike; now?: number },
+  options?: { store?: BlobStoreLike; now?: number; allowDeletions?: boolean },
 ): Promise<SyncResult> {
   const [sessionFiles, stateFiles] = await Promise.all([
     scanSessionFiles(join(home, 'sessions')),
@@ -273,12 +275,23 @@ export async function syncDshHomeToBlob(
 
   const changedSessions = sessionFiles.filter(file => fileChanged(fingerprints, file))
   const changedState = stateFiles.filter(file => fileChanged(fingerprints, file))
+  const activeSessionFpKeys = new Set(sessionFiles.map(file => file.fpKey))
+  const deletedSessionRelPaths: string[] = []
+  if (options?.allowDeletions !== false) {
+    for (const fpKey of fingerprints.keys()) {
+      if (!fpKey.startsWith('sessions/')) continue
+      if (!activeSessionFpKeys.has(fpKey)) {
+        deletedSessionRelPaths.push(fpKey.slice('sessions/'.length))
+      }
+    }
+  }
 
-  if (changedSessions.length === 0 && changedState.length === 0) {
+  if (changedSessions.length === 0 && changedState.length === 0 && deletedSessionRelPaths.length === 0) {
     return {
       synced: false,
       uploadedSessions: 0,
       uploadedState: 0,
+      deletedSessions: 0,
       skippedTooLarge: 0,
       stats: null,
     }
@@ -290,16 +303,20 @@ export async function syncDshHomeToBlob(
       synced: false,
       uploadedSessions: 0,
       uploadedState: 0,
+      deletedSessions: 0,
       skippedTooLarge: 0,
       stats: null,
     }
   }
 
   const now = options?.now ?? Date.now()
-  const manifest = await loadManifest(store, now)
   let uploadedSessions = 0
   let uploadedState = 0
+  let deletedSessions = 0
   let skippedTooLarge = 0
+  const pendingStateUpdates: Array<{ relPath: string; entry: StateManifestEntry }> = []
+  const pendingSessionUpdates: Array<{ relPath: string; entry: SessionManifestEntry }> = []
+  const pendingFingerprints: Array<{ fpKey: string; size: number; mtimeMs: number }> = []
 
   for (const file of changedState) {
     try {
@@ -309,19 +326,22 @@ export async function syncDshHomeToBlob(
       if (gz.byteLength > SINGLE_STATE_MAX_BYTES) {
         console.warn(`[session-sync] state file ${file.relPath} exceeds ${SINGLE_STATE_MAX_BYTES} bytes (${gz.byteLength}), skipping`)
         skippedTooLarge += 1
-        fingerprints.set(file.fpKey, { size: preStat.size, mtimeMs: preStat.mtimeMs })
+        pendingFingerprints.push({ fpKey: file.fpKey, size: preStat.size, mtimeMs: preStat.mtimeMs })
         continue
       }
       const blobKey = `state/${file.relPath}.gz`
       await store.set(blobKey, toArrayBuffer(gz), { cacheControl: 'no-store' })
-      manifest.state[file.relPath] = {
+      pendingStateUpdates.push({
         relPath: file.relPath,
-        blobKey,
-        bytes: gz.byteLength,
-        updatedAt: Math.max(now, Math.round(preStat.mtimeMs)),
-        encoding: 'gzip',
-      }
-      fingerprints.set(file.fpKey, { size: preStat.size, mtimeMs: preStat.mtimeMs })
+        entry: {
+          relPath: file.relPath,
+          blobKey,
+          bytes: gz.byteLength,
+          updatedAt: Math.max(now, Math.round(preStat.mtimeMs)),
+          encoding: 'gzip',
+        },
+      })
+      pendingFingerprints.push({ fpKey: file.fpKey, size: preStat.size, mtimeMs: preStat.mtimeMs })
       uploadedState += 1
     } catch (error) {
       if (!isEnoent(error)) {
@@ -340,19 +360,22 @@ export async function syncDshHomeToBlob(
       if (payload.byteLength > SINGLE_SESSION_MAX_BYTES) {
         console.warn(`[session-sync] session ${file.relPath} exceeds ${SINGLE_SESSION_MAX_BYTES} bytes (${payload.byteLength}), skipping`)
         skippedTooLarge += 1
-        fingerprints.set(file.fpKey, { size: preStat.size, mtimeMs: preStat.mtimeMs })
+        pendingFingerprints.push({ fpKey: file.fpKey, size: preStat.size, mtimeMs: preStat.mtimeMs })
         continue
       }
       const blobKey = isZstd ? `sessions/${file.relPath}` : `sessions/${file.relPath}.gz`
       await store.set(blobKey, toArrayBuffer(payload), { cacheControl: 'no-store' })
-      manifest.sessions[file.relPath] = {
+      pendingSessionUpdates.push({
         relPath: file.relPath,
-        blobKey,
-        bytes: payload.byteLength,
-        updatedAt: Math.max(now, Math.round(preStat.mtimeMs)),
-        encoding,
-      }
-      fingerprints.set(file.fpKey, { size: preStat.size, mtimeMs: preStat.mtimeMs })
+        entry: {
+          relPath: file.relPath,
+          blobKey,
+          bytes: payload.byteLength,
+          updatedAt: Math.max(now, Math.round(preStat.mtimeMs)),
+          encoding,
+        },
+      })
+      pendingFingerprints.push({ fpKey: file.fpKey, size: preStat.size, mtimeMs: preStat.mtimeMs })
       uploadedSessions += 1
     } catch (error) {
       if (!isEnoent(error)) {
@@ -361,13 +384,45 @@ export async function syncDshHomeToBlob(
     }
   }
 
-  const enforcement = await enforceQuota(store, manifest, now)
-  await saveManifest(store, manifest)
+  const enforcement = await withManifestLock(async () => {
+    const manifest = await loadManifest(store, now)
+    for (const item of pendingStateUpdates) {
+      manifest.state[item.relPath] = item.entry
+    }
+    for (const item of pendingSessionUpdates) {
+      manifest.sessions[item.relPath] = item.entry
+    }
+    for (const relPath of deletedSessionRelPaths) {
+      const existing = manifest.sessions[relPath]
+      if (existing) {
+        try {
+          await store.delete(existing.blobKey)
+        } catch (error) {
+          console.warn(`[session-sync] failed to delete removed session blob ${relPath}:`, error)
+        }
+        delete manifest.sessions[relPath]
+        deletedSessions += 1
+      }
+      fingerprints.delete(`sessions/${relPath}`)
+    }
+    for (const fp of pendingFingerprints) {
+      fingerprints.set(fp.fpKey, { size: fp.size, mtimeMs: fp.mtimeMs })
+    }
+    const result = await enforceQuota(store, manifest, now)
+    await saveManifest(store, manifest)
+    return result
+  })
 
   return {
-    synced: uploadedSessions > 0 || uploadedState > 0 || enforcement.expiredArtifacts > 0 || enforcement.evictedSessions > 0 || enforcement.evictedArtifacts > 0,
+    synced: uploadedSessions > 0
+      || uploadedState > 0
+      || deletedSessions > 0
+      || enforcement.expiredArtifacts > 0
+      || enforcement.evictedSessions > 0
+      || enforcement.evictedArtifacts > 0,
     uploadedSessions,
     uploadedState,
+    deletedSessions,
     skippedTooLarge,
     stats: enforcement.stats,
   }

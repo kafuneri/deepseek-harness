@@ -8,6 +8,7 @@ import {
   saveManifest,
   SINGLE_ARTIFACT_FILE_MAX_BYTES,
   toArrayBuffer,
+  withManifestLock,
   type ArtifactFileEntry,
   type ArtifactManifestEntry,
   type BlobStoreLike,
@@ -82,6 +83,7 @@ export interface PublishArtifactResult {
   ttlDays: number
   totalBytes: number
   files: PublishedArtifactFile[]
+  skippedEmptyFiles?: string[]
   quota: QuotaStats
 }
 
@@ -319,15 +321,26 @@ export async function publishWorkspaceArtifacts(
   if (files.length === 0) {
     throw new Error('No publishable files found at the specified workspace path(s).')
   }
-  if (files.length > MAX_ARTIFACT_FILES) {
-    throw new Error(`Too many files (${files.length}) to publish at once (max ${MAX_ARTIFACT_FILES}). Specify narrower path/paths.`)
+
+  const isExplicitSingleFile = effectiveTargets.length === 1
+    && effectiveTargets[0] !== '.'
+    && files.length === 1
+    && files[0].relPath === effectiveTargets[0]
+  if (isExplicitSingleFile && files[0].bytes <= 0) {
+    throw new Error(`Cannot publish empty file: ${files[0].relPath}`)
+  }
+
+  const nonEmptyFiles = files.filter(file => file.bytes > 0)
+  const skippedEmptyFiles = files.filter(file => file.bytes <= 0).map(file => file.relPath)
+  if (nonEmptyFiles.length === 0) {
+    throw new Error('No non-empty publishable files found at the specified workspace path(s).')
+  }
+  if (nonEmptyFiles.length > MAX_ARTIFACT_FILES) {
+    throw new Error(`Too many files (${nonEmptyFiles.length}) to publish at once (max ${MAX_ARTIFACT_FILES}). Specify narrower path/paths.`)
   }
 
   let totalBytes = 0
-  for (const file of files) {
-    if (file.bytes <= 0) {
-      throw new Error(`Cannot publish empty file: ${file.relPath}`)
-    }
+  for (const file of nonEmptyFiles) {
     if (file.bytes > SINGLE_ARTIFACT_FILE_MAX_BYTES) {
       const mb = (file.bytes / (1024 * 1024)).toFixed(2)
       throw new Error(`File ${file.relPath} is ${mb} MB, exceeding the 23 MB single-file limit.`)
@@ -338,13 +351,13 @@ export async function publishWorkspaceArtifacts(
   let entry: string | undefined
   if (typeof input.entry === 'string' && input.entry.trim()) {
     const normalizedEntry = normalizeWorkspacePath(input.entry)
-    if (!normalizedEntry || !files.some(file => file.relPath === normalizedEntry)) {
+    if (!normalizedEntry || !nonEmptyFiles.some(file => file.relPath === normalizedEntry)) {
       throw new Error(`Entry file "${input.entry}" was not found among published files.`)
     }
     entry = normalizedEntry
-  } else if (files.length === 1) {
-    entry = files[0].relPath
-  } else if (files.some(file => file.relPath === 'index.html')) {
+  } else if (nonEmptyFiles.length === 1) {
+    entry = nonEmptyFiles[0].relPath
+  } else if (nonEmptyFiles.some(file => file.relPath === 'index.html')) {
     entry = 'index.html'
   }
 
@@ -354,24 +367,26 @@ export async function publishWorkspaceArtifacts(
   }
 
   const now = options?.now ?? Date.now()
-  const manifest = await loadManifest(store, now)
-  const preEnforcement = await enforceQuota(store, manifest, now, totalBytes)
-  const availableBytes = Math.max(0, preEnforcement.stats.artifactCapBytes - preEnforcement.stats.artifactsBytes)
-  if (totalBytes > availableBytes) {
-    if (preEnforcement.expiredArtifacts > 0 || preEnforcement.evictedSessions > 0 || preEnforcement.evictedArtifacts > 0) {
-      await saveManifest(store, manifest)
+  await withManifestLock(async () => {
+    const manifest = await loadManifest(store, now)
+    const preEnforcement = await enforceQuota(store, manifest, now, totalBytes)
+    const availableBytes = Math.max(0, preEnforcement.stats.artifactCapBytes - preEnforcement.stats.artifactsBytes)
+    if (totalBytes > availableBytes) {
+      if (preEnforcement.expiredArtifacts > 0 || preEnforcement.evictedSessions > 0 || preEnforcement.evictedArtifacts > 0) {
+        await saveManifest(store, manifest)
+      }
+      const needMb = (totalBytes / (1024 * 1024)).toFixed(2)
+      const availMb = (availableBytes / (1024 * 1024)).toFixed(2)
+      throw new Error(
+        `Artifact bundle (${needMb} MB) exceeds remaining artifact quota (${availMb} MB under the shared 300 MB limit).`,
+      )
     }
-    const needMb = (totalBytes / (1024 * 1024)).toFixed(2)
-    const availMb = (availableBytes / (1024 * 1024)).toFixed(2)
-    throw new Error(
-      `Artifact bundle (${needMb} MB) exceeds remaining artifact quota (${availMb} MB under the shared 300 MB limit).`,
-    )
-  }
+  })
 
   const artifactId = generateArtifactId(now)
   const uploadedFiles: ArtifactFileEntry[] = []
   try {
-    for (const file of files) {
+    for (const file of nonEmptyFiles) {
       const contentType = guessContentType(file.relPath)
       const blobKey = `artifacts/${artifactId}/${file.relPath}`
       if (typeof store.createUploadUrl === 'function') {
@@ -409,10 +424,14 @@ export async function publishWorkspaceArtifacts(
     ...(title ? { title } : {}),
     files: uploadedFiles,
   }
-  manifest.artifacts[artifactId] = entryRecord
 
-  const finalEnforcement = await enforceQuota(store, manifest, now)
-  await saveManifest(store, manifest)
+  const finalEnforcement = await withManifestLock(async () => {
+    const freshManifest = await loadManifest(store, now)
+    freshManifest.artifacts[artifactId] = entryRecord
+    const enforcement = await enforceQuota(store, freshManifest, now)
+    await saveManifest(store, freshManifest)
+    return enforcement
+  })
 
   const origin = requestOrigin(context)
   const indexPath = `/artifacts/${artifactId}/`
@@ -436,6 +455,7 @@ export async function publishWorkspaceArtifacts(
       contentType: file.contentType,
       url: makeUrl(`/artifacts/${artifactId}/${encodePathSegments(file.relPath)}`),
     })),
+    ...(skippedEmptyFiles.length > 0 ? { skippedEmptyFiles } : {}),
     quota: finalEnforcement.stats,
   }
 }

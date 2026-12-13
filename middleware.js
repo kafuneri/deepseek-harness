@@ -319,6 +319,39 @@ function renderHtmlPage({ title, heading, subtitle, bodyHtml }) {
       font-size: 12.5px;
     }
     ol { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.75; color: var(--text); }
+    .btn-primary, .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 10px;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background .15s, border-color .15s;
+    }
+    .btn-primary {
+      width: 100%;
+      height: 42px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .btn-secondary {
+      height: 38px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 500;
+    }
+    .btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
   </style>
 </head>
 <body>
@@ -385,6 +418,27 @@ function loginPageResponse() {
   });
 }
 
+function hibernatedPageResponse() {
+  const html = renderHtmlPage({
+    title: '工作区已保存并休眠 - DeepSeek Harness',
+    heading: '工作区已保存并休眠',
+    subtitle: '当前对话与设置已同步至 EdgeOne Blob（dsh-storage），云端沙箱与 Agent 长连接已释放，不再消耗免费额度。',
+    bodyHtml: `
+    <a class="btn-primary" href="/">唤醒工作台</a>
+    <div class="btn-row">
+      <a class="btn-secondary" href="/artifacts/">产物仓库</a>
+      <a class="btn-secondary" href="/_auth/logout">退出登录</a>
+    </div>`,
+  });
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
 function notConfiguredPageResponse() {
   const html = renderHtmlPage({
     title: '尚未配置访问密码 - DeepSeek Harness',
@@ -426,8 +480,20 @@ function isArtifactPath(path) {
   return path === '/artifacts' || path.startsWith('/artifacts/');
 }
 
+function resolveAuthFailDelayMs(env) {
+  const raw = envStr(env, 'AUTH_FAIL_DELAY_MS');
+  if (!raw) return 600;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed)) return 600;
+  return Math.min(Math.max(parsed, 0), 5000);
+}
+
 function isAgentArtifactPath(path) {
   return path === '/api/artifact';
+}
+
+function isStopPath(path) {
+  return path === '/stop' || path.startsWith('/stop/');
 }
 
 function acceptsHtml(request) {
@@ -467,7 +533,7 @@ export async function middleware(context) {
     if (
       path === '/'
       || path === '/index.html'
-      || (path === '/_auth/login' && method === 'GET')
+      || ((path === '/_auth/login' || path === '/_auth/hibernated') && method === 'GET')
       || (method === 'GET' && (isArtifactPath(path) || isAgentArtifactPath(path)) && acceptsHtml(request))
     ) {
       return notConfiguredPageResponse();
@@ -491,6 +557,8 @@ export async function middleware(context) {
     if (method === 'POST') {
       const submitted = await parseSubmittedPassword(request);
       if (!await verifyAdminPassword(submitted, adminPassword)) {
+        const delayMs = resolveAuthFailDelayMs(env);
+        if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
         return jsonResponse({ ok: false, error: '密码错误' }, 401);
       }
       const secret = await resolveSessionSecret(env);
@@ -504,6 +572,16 @@ export async function middleware(context) {
     return jsonResponse({ error: 'method_not_allowed' }, 405);
   }
 
+  if (path === '/_auth/hibernated') {
+    if (await isRequestAuthenticated(request, env)) {
+      return hibernatedPageResponse();
+    }
+    return new Response(null, {
+      status: 302,
+      headers: { Location: '/', 'Cache-Control': 'no-store' },
+    });
+  }
+
   const authenticated = await isRequestAuthenticated(request, env);
 
   if (path === '/' || path === '/index.html') {
@@ -512,7 +590,7 @@ export async function middleware(context) {
   }
 
   if (authenticated) {
-    if (isAgentArtifactPath(path) && !request.headers.get('makers-conversation-id')) {
+    if ((isAgentArtifactPath(path) || isStopPath(path)) && !request.headers.get('makers-conversation-id')) {
       return context.next({
         request: {
           headers: {

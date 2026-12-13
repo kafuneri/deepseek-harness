@@ -5,11 +5,13 @@ import { join } from 'node:path'
 import test from 'node:test'
 import {
   MAKERS_MODELS,
+  buildPersonaText,
   ensureMakersDefaultModelSettings,
   isToggleThinkingModel,
   makersModelCatalog,
   parseConfiguredModels,
   resolveDefaultModel,
+  resolveDefaultPermission,
   resolveGatewayDisplayName,
   shouldDefaultReasoningOff,
 } from '../agents/_gateway-config.ts'
@@ -78,10 +80,14 @@ test('sidecar registers a custom Makers provider without hijacking DeepSeek', as
   assert.match(source, /ensureMakersDefaultModelSettings/)
   assert.match(source, /resolveGatewayDisplayName/)
   assert.match(source, /shouldDefaultReasoningOff/)
+  assert.match(source, /buildPersonaText/)
+  assert.match(source, /resolveDefaultPermission/)
+  assert.match(source, /flushAllSidecars/)
+  assert.match(source, /SIGTERM/)
   assert.match(source, /id: permission/)
   assert.match(source, /Inspect the EdgeOne Makers sandbox/)
   assert.match(source, /makers-mcp-permission/)
-  assert.match(source, /Every Makers tool stays available/)
+  assert.match(gatewayConfigSource, /Every Makers tool stays available/)
   assert.match(source, /Commands and preview ask for confirmation/)
   assert.match(source, /workspace\.create/)
   assert.doesNotMatch(source, /DEEPSEEK_BASE_URL: gateway\.baseUrl/)
@@ -196,4 +202,24 @@ test('API proxy buffers session.export as a binary stream so Makers does not UTF
   assert.match(exportBlock, /x-content-type-stream/)
   assert.doesNotMatch(exportBlock.slice(0, 600), /headers\.set\('content-length'/)
   assert.match(source, /requestSearch/)
+  assert.match(source, /turn\\\/\(\?:completed\|failed\|cancelled\)\|session\\\/idle/)
+})
+
+test('resolveDefaultPermission, buildPersonaText, and /stop kill_sandbox support env overrides and cleanup', async () => {
+  assert.equal(resolveDefaultPermission(undefined), 'workspace-write')
+  assert.equal(resolveDefaultPermission({ DSH_DEFAULT_PERMISSION: 'danger-full-access' }), 'danger-full-access')
+  assert.equal(resolveDefaultPermission({ DSH_DEFAULT_PERMISSION: 'invalid-mode' }), 'workspace-write')
+
+  const defaultPersona = buildPersonaText({})
+  assert.match(defaultPersona, /executable_path="\/usr\/bin\/chromium"/)
+  assert.match(defaultPersona, /NotoSansCJK-Regular\.ttc/)
+  assert.match(defaultPersona, /mcp__edgeone__publish_artifact/)
+
+  const customPersona = buildPersonaText({ DSH_EXTRA_PROMPT: 'Always answer concisely in Chinese.' })
+  assert.match(customPersona, /Additional user instructions:\nAlways answer concisely in Chinese\./)
+
+  const stopSource = await readFile(new URL('../agents/stop.ts', import.meta.url), 'utf8')
+  assert.match(stopSource, /kill_sandbox/)
+  assert.match(stopSource, /context\.sandbox\?\.kill/)
+  assert.match(stopSource, /stopDshWebSidecar/)
 })

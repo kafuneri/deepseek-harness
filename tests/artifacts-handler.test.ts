@@ -685,3 +685,70 @@ test('artifacts JSON status returns session/state counts and sanitized gateway s
   assert.equal(fallback.gateway.usingDefaultModels, true)
   assert.equal(fallback.gateway.models.length, 7)
 })
+
+test('artifacts dashboard uses custom modal/copy UI and DELETE /artifacts/?expired=1 purges only expired entries', async () => {
+  const env = { ADMIN_PASSWORD: 'test-password', ADMIN_SESSION_SECRET: 'test-secret' }
+  const now = 1_760_000_000_000
+  const manifest = {
+    version: 1,
+    updatedAt: now,
+    sessions: {},
+    state: {},
+    artifacts: {
+      active1: {
+        id: 'active1',
+        createdAt: now - 1000,
+        expiresAt: now + 86_400_000,
+        totalBytes: 4,
+        files: [{ relPath: 'ok.txt', blobKey: 'artifacts/active1/ok.txt', bytes: 4, contentType: 'text/plain' }],
+      },
+      exp1: {
+        id: 'exp1',
+        createdAt: now - 10 * 86_400_000,
+        expiresAt: now - 1000,
+        totalBytes: 3,
+        files: [{ relPath: 'old.txt', blobKey: 'artifacts/exp1/old.txt', bytes: 3, contentType: 'text/plain' }],
+      },
+    },
+  }
+  const { data, store } = createMockBlobStore(new Map<string, string | Uint8Array>([
+    ['manifest.json', JSON.stringify(manifest)],
+    ['artifacts/active1/ok.txt', 'good'],
+    ['artifacts/exp1/old.txt', 'bad'],
+  ]))
+  const authHeaders = { authorization: 'Bearer test-password' }
+
+  const dashRes = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/', { headers: authHeaders }), env },
+    () => store,
+    now,
+  )
+  assert.equal(dashRes.status, 200)
+  const dashHtml = await dashRes.text()
+  assert.match(dashHtml, /id="confirm-modal"/)
+  assert.match(dashHtml, /data-copy-path/)
+  assert.match(dashHtml, /清理过期 \(1\)/)
+  assert.match(dashHtml, /\/_auth\/logout/)
+  assert.doesNotMatch(dashHtml, /\bconfirm\(/)
+  assert.doesNotMatch(dashHtml, /\balert\(/)
+
+  const badDelete = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/', { method: 'DELETE', headers: authHeaders }), env },
+    () => store,
+    now,
+  )
+  assert.equal(badDelete.status, 405)
+
+  const purgeRes = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/?expired=1', { method: 'DELETE', headers: authHeaders }), env },
+    () => store,
+    now,
+  )
+  assert.equal(purgeRes.status, 200)
+  assert.deepEqual(await purgeRes.json(), { ok: true, purged: 1 })
+  assert.equal(data.has('artifacts/exp1/old.txt'), false)
+  assert.equal(data.has('artifacts/active1/ok.txt'), true)
+  const nextManifest = JSON.parse(String(data.get('manifest.json')))
+  assert.equal(nextManifest.artifacts.exp1, undefined)
+  assert.ok(nextManifest.artifacts.active1)
+})

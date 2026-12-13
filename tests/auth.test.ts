@@ -113,7 +113,11 @@ test('unauthenticated requests render login page on / and return 401 on API/stop
 })
 
 test('login issues HttpOnly JWT cookie accepted by both Edge middleware and Node Agent auth', async () => {
-  const env = { ADMIN_PASSWORD: 'my-secret-password', ADMIN_SESSION_SECRET: 'sess-secret' }
+  const env = {
+    ADMIN_PASSWORD: 'my-secret-password',
+    ADMIN_SESSION_SECRET: 'sess-secret',
+    AUTH_FAIL_DELAY_MS: '0',
+  }
 
   const badLogin = await middleware(makeContext('https://example.com/_auth/login', {
     method: 'POST',
@@ -123,6 +127,16 @@ test('login issues HttpOnly JWT cookie accepted by both Edge middleware and Node
   }))
   assert.equal(badLogin.status, 401)
   assert.equal(badLogin.headers.get('set-cookie'), null)
+
+  const delayedStart = Date.now()
+  const delayedBad = await middleware(makeContext('https://example.com/_auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ password: 'wrong-password' }),
+    env: { ...env, AUTH_FAIL_DELAY_MS: '35' },
+  }))
+  assert.equal(delayedBad.status, 401)
+  assert.ok(Date.now() - delayedStart >= 25, 'expected AUTH_FAIL_DELAY_MS throttle on wrong password')
 
   const goodLogin = await middleware(makeContext('https://example.com/_auth/login', {
     method: 'POST',
@@ -348,4 +362,41 @@ test('/api/artifact route handles browser login fallback and injects makers-conv
   assert.equal(customConvRes.status, 200)
   assert.equal(customConvCtx.nextCalled, true)
   assert.equal(customConvCtx.lastNextInit, undefined)
+})
+
+test('hibernated page enforces auth and /stop injects makers-conversation-id when missing', async () => {
+  const env = { ADMIN_PASSWORD: 'my-secret-password', ADMIN_SESSION_SECRET: 'sess-secret' }
+
+  const anonHib = await middleware(makeContext('https://example.com/_auth/hibernated', { env }))
+  assert.equal(anonHib.status, 302)
+  assert.equal(anonHib.headers.get('location'), '/')
+
+  const secret = await resolveSessionSecret(env)
+  const jwt = await signSessionJwt(secret, 3600)
+  const authedHib = await middleware(makeContext('https://example.com/_auth/hibernated', {
+    headers: { cookie: `${COOKIE_NAME}=${jwt}` },
+    env,
+  }))
+  assert.equal(authedHib.status, 200)
+  const hibHtml = await authedHib.text()
+  assert.match(hibHtml, /工作区已保存并休眠/)
+  assert.match(hibHtml, /href="\/"/)
+  assert.match(hibHtml, /href="\/artifacts\/"/)
+  assert.match(hibHtml, /href="\/_auth\/logout"/)
+
+  const stopCtx = makeContext('https://example.com/stop', {
+    method: 'POST',
+    headers: { cookie: `${COOKIE_NAME}=${jwt}` },
+    env,
+  })
+  const stopRes = await middleware(stopCtx)
+  assert.equal(stopRes.status, 200)
+  assert.equal(stopCtx.nextCalled, true)
+  assert.deepEqual(stopCtx.lastNextInit, {
+    request: {
+      headers: {
+        'makers-conversation-id': DEFAULT_ARTIFACT_CONVERSATION_ID,
+      },
+    },
+  })
 })

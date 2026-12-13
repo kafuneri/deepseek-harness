@@ -222,11 +222,78 @@ test('syncDshHomeToBlob & restoreDshHomeFromBlob round-trip zstd, jsonl, state, 
     )
     assert.equal(await readFile(join(home2, 'settings.yaml'), 'utf8'), settingsYaml)
 
-    // Syncing home2 missing another historical file does NOT delete remote manifest entries
+    // Syncing home2 missing another historical file (empty fingerprints) does NOT delete remote manifest entries
     const store = createLocalFileBlobStore(blobDir)
     const manifestBefore = await loadManifest(store)
     assert.ok(manifestBefore.sessions['--tmp-dsh--/sess-1/session.jsonl.zstd'])
     assert.equal(manifestBefore.state['storages/.tmp-lock.json.tmp'], undefined)
+
+    // Reverse deletion: after restore/sync, removing a session file locally also removes it from Blob
+    const { unlink } = await import('node:fs/promises')
+    await unlink(join(home2, 'sessions', '--tmp-dsh--', 'sess-1', 'session.jsonl.zstd'))
+    const delSync = await syncDshHomeToBlob({ env }, home2, restored.fingerprints, { now: 1_760_000_005_000 })
+    assert.equal(delSync.synced, true)
+    assert.equal(delSync.deletedSessions, 1)
+    const manifestAfterDel = await loadManifest(store)
+    assert.equal(manifestAfterDel.sessions['--tmp-dsh--/sess-1/session.jsonl.zstd'], undefined)
+    assert.ok(manifestAfterDel.sessions['--tmp-dsh--/sess-2/session.jsonl'])
+    assert.equal(await store.get('sessions/--tmp-dsh--/sess-1/session.jsonl.zstd'), null)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('concurrent publishWorkspaceArtifacts and syncDshHomeToBlob do not overwrite each other in manifest.json', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-manifest-race-'))
+  const home = join(root, 'home')
+  try {
+    const sessDir = join(home, 'sessions', '--tmp-dsh--', 'sess-race')
+    await mkdir(sessDir, { recursive: true })
+    await writeFile(join(sessDir, 'session.jsonl'), '{"type":"message","text":"race"}\n')
+
+    const { store: memStore } = createSpyMemoryBlobStore()
+    const slowStore: BlobStoreLike = {
+      ...memStore,
+      async set(key, value, opts) {
+        if (key.startsWith('sessions/')) await new Promise(r => setTimeout(r, 40))
+        return memStore.set(key, value, opts)
+      },
+      async createUploadUrl(key) {
+        return { key, url: `https://cos.example.com/${key}`, expiresAt: 9_999_999_999 }
+      },
+    }
+
+    const artifactCtx = {
+      env: {},
+      request: { url: 'https://dsh.example.com/api/mcp', headers: {} },
+      sandbox: {
+        files: { makeDir: async () => {}, read: async () => '', write: async () => {} },
+        commands: {
+          run: async (cmd: string) => {
+            if (cmd.startsWith('find . -mindepth 1')) return { exitCode: 0, stdout: 'report.pdf\n', stderr: '' }
+            if (cmd.startsWith('find ')) return { exitCode: 0, stdout: '128\t./report.pdf\n0\t./empty.keep\n', stderr: '' }
+            if (cmd.startsWith('curl -sS')) {
+              await new Promise(r => setTimeout(r, 60))
+              return { exitCode: 0, stdout: 'HTTP_STATUS:200\nCURL_EXIT:0\n', stderr: '' }
+            }
+            return { exitCode: 0, stdout: '', stderr: '' }
+          },
+        },
+      },
+    }
+
+    const fps: SyncedFileFingerprint = new Map()
+    const [pubRes, syncRes] = await Promise.all([
+      publishWorkspaceArtifacts(artifactCtx, 'dsh-admin-workspace', { path: '.', title: '并发不覆盖' }, { store: slowStore, now: 1_760_000_010_000 }),
+      syncDshHomeToBlob({}, home, fps, { store: slowStore, now: 1_760_000_010_000 }),
+    ])
+    assert.deepEqual(pubRes.skippedEmptyFiles, ['empty.keep'])
+    assert.equal(pubRes.files.length, 1)
+    assert.equal(syncRes.uploadedSessions, 1)
+
+    const finalManifest = await loadManifest(slowStore)
+    assert.ok(finalManifest.artifacts[pubRes.id], 'artifact entry must not be lost')
+    assert.ok(finalManifest.sessions['--tmp-dsh--/sess-race/session.jsonl'], 'session entry must not be lost')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
