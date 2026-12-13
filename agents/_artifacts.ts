@@ -201,8 +201,14 @@ async function discoverSandboxFiles(
   const pruneExpr = [...IGNORED_PATH_SEGMENTS]
     .map(name => `-name ${shellQuote(name)}`)
     .join(' -o ')
-  const cmd = `find ${quotedTargets} \\( ${pruneExpr} \\) -prune -o -type f -exec stat -c '%s\\t%n' {} +`
-  const result = await context.sandbox.commands.run(cmd, { cwd: root, timeout: 30 })
+  const cmd = `find ${quotedTargets} \\( ${pruneExpr} \\) -prune -o -type f -printf '%s\\t%p\\n'`
+  let result: { exitCode: number; stdout?: string; stderr?: string }
+  try {
+    result = await context.sandbox.commands.run(cmd, { cwd: root, timeout: 30 })
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error(`Failed to inspect workspace path(s) (${targets.join(', ')}): ${detail}`)
+  }
   if (result.exitCode !== 0) {
     throw new Error(String(result.stderr || result.stdout || 'Failed to inspect files in sandbox.').trim())
   }
@@ -230,14 +236,33 @@ async function uploadFileViaPresignedUrl(
   signedUrl: string,
 ): Promise<void> {
   const cmd = [
-    'curl -fsS --max-time 120 -X PUT',
+    `curl -sS -w '\\nHTTP_STATUS:%{http_code}\\n' --max-time 120 -X PUT`,
+    `-H 'Expect:'`,
     `-H ${shellQuote(`Content-Type: ${contentType}`)}`,
-    `--data-binary @${shellQuote(relPath)}`,
-    shellQuote(signedUrl),
+    `-T ${shellQuote(relPath)}`,
+    `${shellQuote(signedUrl)} 2>&1; printf 'CURL_EXIT:%s\\n' "$?"`,
   ].join(' ')
-  const res = await context.sandbox.commands.run(cmd, { cwd: root, timeout: 120 })
-  if (res.exitCode !== 0) {
-    const detail = sanitizeUploadError(String(res.stderr || res.stdout || ''), signedUrl)
+  let res: { exitCode: number; stdout?: string; stderr?: string }
+  try {
+    res = await context.sandbox.commands.run(cmd, { cwd: root, timeout: 120 })
+  } catch (error) {
+    const detail = sanitizeUploadError(error instanceof Error ? error.message : String(error), signedUrl)
+    throw new Error(`Failed to upload ${relPath} to Blob: ${detail}`)
+  }
+  const combined = `${String(res.stdout || '')}\n${String(res.stderr || '')}`
+  const exitMatch = combined.match(/CURL_EXIT:(\d+)/)
+  const curlExit = exitMatch ? Number.parseInt(exitMatch[1], 10) : res.exitCode
+  const statusMatch = combined.match(/HTTP_STATUS:(\d{3})/)
+  const httpStatus = statusMatch ? Number.parseInt(statusMatch[1], 10) : undefined
+
+  if (curlExit !== 0 || (httpStatus !== undefined && (httpStatus < 200 || httpStatus >= 300))) {
+    const cleanOutput = combined
+      .replace(/CURL_EXIT:\d+\r?\n?/g, '')
+      .replace(/HTTP_STATUS:\d+\r?\n?/g, '')
+    const detail = sanitizeUploadError(
+      cleanOutput || (httpStatus !== undefined ? `HTTP ${httpStatus}` : `curl exit ${String(curlExit)}`),
+      signedUrl,
+    )
     throw new Error(`Failed to upload ${relPath} to Blob: ${detail}`)
   }
 }

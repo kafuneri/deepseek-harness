@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execSync } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -243,7 +244,7 @@ test('publishWorkspaceArtifacts supports presigned URL upload, redacts errors, e
     ])
 
     const makeMockContext = (
-      mode: 'presigned-ok' | 'presigned-fail' | 'fallback-ok' | 'too-big' | 'empty-list',
+      mode: 'presigned-ok' | 'presigned-fail' | 'curl-exit-fail' | 'fallback-ok' | 'too-big' | 'empty-list',
     ) => ({
       env: {},
       request: {
@@ -266,6 +267,7 @@ test('publishWorkspaceArtifacts supports presigned URL upload, redacts errors, e
               return { exitCode: 0, stdout: 'index.html\n', stderr: '' }
             }
             if (cmd.startsWith('find ')) {
+              assert.ok(cmd.includes("-printf '%s\\t%p\\n'"), `Expected find -printf in command: ${cmd}`)
               if (mode === 'empty-list') return { exitCode: 0, stdout: '', stderr: '' }
               if (mode === 'too-big') {
                 return {
@@ -280,15 +282,22 @@ test('publishWorkspaceArtifacts supports presigned URL upload, redacts errors, e
                 stderr: '',
               }
             }
-            if (cmd.startsWith('curl -fsS')) {
+            if (cmd.startsWith('curl -sS')) {
               if (mode === 'presigned-fail') {
                 return {
-                  exitCode: 22,
-                  stdout: '',
-                  stderr: 'curl: (22) The requested URL https://cos.example.com/put?q-signature=SECRET123 returned error: 403',
+                  exitCode: 0,
+                  stdout: '<?xml version="1.0"?><Error><Code>AccessDenied</Code></Error> https://cos.example.com/put?q-signature=SECRET123\nHTTP_STATUS:403\nCURL_EXIT:0\n',
+                  stderr: '',
                 }
               }
-              return { exitCode: 0, stdout: '', stderr: '' }
+              if (mode === 'curl-exit-fail') {
+                return {
+                  exitCode: 0,
+                  stdout: 'curl: (22) HTTP error on https://cos.example.com/put?q-signature=SECRET123\nHTTP_STATUS:000\nCURL_EXIT:22\n',
+                  stderr: '',
+                }
+              }
+              return { exitCode: 0, stdout: 'HTTP_STATUS:200\nCURL_EXIT:0\n', stderr: '' }
             }
             if (cmd.startsWith('base64 ')) {
               if (cmd.includes('index.html')) {
@@ -334,9 +343,9 @@ test('publishWorkspaceArtifacts supports presigned URL upload, redacts errors, e
     assert.equal(res.url, `https://dsh.example.com/artifacts/${res.id}/index.html`)
     assert.equal(res.indexUrl, `https://dsh.example.com/artifacts/${res.id}/`)
     assert.equal(res.files.length, 2)
-    assert.ok(commandsRun.some(c => c.includes('curl -fsS') && c.includes("Content-Type: video/mp4") && c.includes('demo.mp4')))
+    assert.ok(commandsRun.some(c => c.includes('curl -sS') && c.includes("-T 'demo.mp4'") && c.includes("Content-Type: video/mp4")))
 
-    // 2. Presigned URL failure redacts signed URL
+    // 2. Presigned URL failure (403 & non-zero curl exit) redacts signed URL
     await assert.rejects(
       () => publishWorkspaceArtifacts(
         makeMockContext('presigned-fail'),
@@ -347,7 +356,22 @@ test('publishWorkspaceArtifacts supports presigned URL upload, redacts errors, e
       err => {
         const msg = err instanceof Error ? err.message : String(err)
         assert.doesNotMatch(msg, /SECRET123/)
-        assert.match(msg, /403/)
+        assert.match(msg, /AccessDenied/)
+        return true
+      },
+    )
+
+    await assert.rejects(
+      () => publishWorkspaceArtifacts(
+        makeMockContext('curl-exit-fail'),
+        'dsh-admin-workspace',
+        { path: '.' },
+        { store: presignedStore, now: now + 1500 },
+      ),
+      err => {
+        const msg = err instanceof Error ? err.message : String(err)
+        assert.doesNotMatch(msg, /SECRET123/)
+        assert.match(msg, /curl: \(22\)/)
         return true
       },
     )
@@ -372,6 +396,43 @@ test('publishWorkspaceArtifacts supports presigned URL upload, redacts errors, e
       () => publishWorkspaceArtifacts(makeMockContext('fallback-ok'), 'dsh-admin-workspace', { path: '../etc/passwd' }, { store }),
       /Invalid artifact path/,
     )
+
+    // 5. Real filesystem find test (catches shell/format escape regressions like stat -c \t)
+    const realWs = join(root, 'real-ws')
+    await mkdir(join(realWs, 'sub'), { recursive: true })
+    await writeFile(join(realWs, 'blob-test.bin'), Buffer.from('REAL_BIN_BYTES'))
+    await writeFile(join(realWs, 'sub', 'chart.png'), Buffer.from('REAL_PNG'))
+    const realCtx = {
+      env: {},
+      request: { url: 'https://dsh.example.com/api/mcp', headers: {} },
+      sandbox: {
+        files: {
+          makeDir: async () => {},
+          read: async (p: string) => readFile(join(realWs, p.split('/workspace/')[1] || ''), 'utf8'),
+          write: async () => {},
+        },
+        commands: {
+          run: async (cmd: string, opts: { cwd?: string } = {}) => {
+            if (cmd.startsWith('find . -mindepth 1')) {
+              return { exitCode: 0, stdout: 'blob-test.bin\n', stderr: '' }
+            }
+            const stdout = execSync(cmd, { cwd: realWs, encoding: 'utf8' })
+            return { exitCode: 0, stdout, stderr: '' }
+          },
+        },
+      },
+    }
+    const realRes = await publishWorkspaceArtifacts(
+      realCtx,
+      'dsh-admin-workspace',
+      { path: 'blob-test.bin', title: 'Real find test' },
+      { store, now: now + 3000 },
+    )
+    assert.equal(realRes.files.length, 1)
+    assert.equal(realRes.files[0].path, 'blob-test.bin')
+    assert.equal(realRes.files[0].bytes, 14)
+    const realSaved = await store.get(`artifacts/${realRes.id}/blob-test.bin`, { type: 'arrayBuffer', consistency: 'strong' })
+    assert.equal(Buffer.from(realSaved).toString('utf8'), 'REAL_BIN_BYTES')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
