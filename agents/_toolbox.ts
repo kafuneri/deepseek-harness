@@ -189,6 +189,30 @@ export async function writeBinaryToSandbox(
   return byteLen
 }
 
+export async function runSandboxCommandSafe(
+  sandbox: any,
+  command: string,
+  options?: { cwd?: string; timeout?: number },
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  try {
+    const res = await sandbox.commands.run(command, options)
+    return {
+      exitCode: Number(res?.exitCode ?? 0),
+      stdout: String(res?.stdout || ''),
+      stderr: String(res?.stderr || ''),
+    }
+  } catch (error: any) {
+    const stdout = typeof error?.stdout === 'string' ? error.stdout : ''
+    const stderr = typeof error?.stderr === 'string' ? error.stderr : ''
+    const msg = error instanceof Error ? error.message : String(error)
+    return {
+      exitCode: typeof error?.exitCode === 'number' && error.exitCode !== 0 ? error.exitCode : 1,
+      stdout,
+      stderr: stderr || msg,
+    }
+  }
+}
+
 export async function killSandboxSafely(context: any): Promise<{ killed: boolean; error?: string }> {
   if (typeof context?.sandbox?.kill !== 'function') {
     return { killed: false }

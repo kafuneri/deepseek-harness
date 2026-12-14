@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { requestOrigin } from '../agents/_artifacts.ts'
 import { createLocalFileBlobStore, loadManifest, type BlobStoreLike } from '../agents/_blob-store.ts'
 import {
   extractReadableMarkdownFromHtml,
@@ -570,4 +571,88 @@ test('toolbox/convert handles presign-upload, tempKey lifecycle, text conversion
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('requestOrigin skips internal .qcloudteo.com hosts and honors x-public-origin', () => {
+  assert.equal(
+    requestOrigin({
+      request: {
+        headers: {
+          host: 'pages-pro-9-d890.pages-scf-bj-pro.qcloudteo.com',
+          'x-public-origin': 'https://deepseek-harness-ihc6qftj.edgeone.run',
+        },
+        url: 'https://pages-pro-9-d890.pages-scf-bj-pro.qcloudteo.com/toolbox/sandbox',
+      },
+    }),
+    'https://deepseek-harness-ihc6qftj.edgeone.run',
+  )
+
+  assert.equal(
+    requestOrigin({
+      request: {
+        headers: { host: 'pages-pro-9-d890.pages-scf-bj-pro.qcloudteo.com' },
+        url: 'https://pages-pro-9-d890.pages-scf-bj-pro.qcloudteo.com/toolbox/sandbox',
+      },
+    }),
+    undefined,
+  )
+})
+
+test('sandbox shell handles SDK command throw on non-zero exit without unhandled 500', async () => {
+  let killCount = 0
+  const res = await handleSandboxRequest({
+    request: {
+      method: 'POST',
+      headers: { authorization: 'Bearer pw-test-user-only' },
+      body: { mode: 'shell', command: 'false' },
+    },
+    env: { ADMIN_PASSWORD: 'pw-test-user-only' },
+    sandbox: {
+      files: { makeDir: async () => {}, write: async () => {}, read: async () => '' },
+      commands: {
+        async run() {
+          throw new Error('Sandbox command failed: exit status 1')
+        },
+      },
+      async kill() {
+        killCount += 1
+      },
+    },
+    conversationId: 'tb-fail-cmd',
+  })
+  assert.equal(res.status, 200)
+  const json = await res.json()
+  assert.equal(json.ok, false)
+  assert.equal(json.exitCode, 1)
+  assert.match(json.stderr, /exit status 1/)
+  assert.equal(json.sandboxKilled, true)
+  assert.equal(killCount, 1)
+})
+
+test('scrape browser script embeds syntactically valid JS inside raw triple-quoted evaluate block', async () => {
+  let capturedScript = ''
+  const mock = createMockSandbox({
+    onPython(_cwd, scriptPath, files) {
+      capturedScript = (files.get(scriptPath) || Buffer.alloc(0)).toString('utf8')
+      return {
+        exitCode: 0,
+        stdout: '__SCRAPE__:{"title":"OK","description":"","text":"content","links":[],"finalUrl":"https://example.com/"}\n',
+        stderr: '',
+      }
+    },
+  })
+  const res = await handleScrapeRequest({
+    request: {
+      method: 'POST',
+      headers: { authorization: 'Bearer pw-test-user-only' },
+      body: { url: 'https://example.com', mode: 'browser' },
+    },
+    env: { ADMIN_PASSWORD: 'pw-test-user-only' },
+    sandbox: mock.sandbox,
+    conversationId: 'tb-scrape-js-check',
+  })
+  assert.equal(res.status, 200)
+  const match = /page\.evaluate\(r"""([\s\S]*?)"""\)/.exec(capturedScript)
+  assert.ok(match && match[1], 'Missing r""" page.evaluate payload')
+  assert.doesNotThrow(() => new Function(`return (${match[1]})`))
 })

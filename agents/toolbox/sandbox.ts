@@ -4,6 +4,7 @@ import type { BlobStoreLike } from '../_blob-store.ts'
 import {
   killSandboxSafely,
   parseJsonBody,
+  runSandboxCommandSafe,
   shellQuote,
   toolboxConversationId,
   toolboxWorkDir,
@@ -221,7 +222,7 @@ export async function handleSandboxRequest(
         await context.sandbox.files.write(`${workDir}/_toolbox_run.py`, String(body.code))
         command = 'python3 _toolbox_run.py'
       }
-      const res = await context.sandbox.commands.run(command, { cwd: workDir, timeout })
+      const res = await runSandboxCommandSafe(context.sandbox, command, { cwd: workDir, timeout })
       let artifact: PublishArtifactResult | undefined
       let publishError: string | undefined
       const rawPublishPaths = Array.isArray(body.publishPaths)
@@ -275,7 +276,7 @@ export async function handleSandboxRequest(
         waitMs,
       })
       await context.sandbox.files.write(`${workDir}/_shot.py`, script)
-      const res = await context.sandbox.commands.run('python3 _shot.py', { cwd: workDir, timeout })
+      const res = await runSandboxCommandSafe(context.sandbox, 'python3 _shot.py', { cwd: workDir, timeout })
       if (Number(res.exitCode) !== 0) {
         return Response.json({
           ok: false,
@@ -329,7 +330,7 @@ export async function handleSandboxRequest(
     const landscape = body.landscape === true
     const pdfScript = buildPlaywrightPdfScript({ url: targetUrl, waitMs, landscape })
     await context.sandbox.files.write(`${workDir}/_pdf.py`, pdfScript)
-    const res = await context.sandbox.commands.run(`python3 ${shellQuote('_pdf.py')}`, { cwd: workDir, timeout })
+    const res = await runSandboxCommandSafe(context.sandbox, `python3 ${shellQuote('_pdf.py')}`, { cwd: workDir, timeout })
     if (Number(res.exitCode) !== 0) {
       return Response.json({
         ok: false,

@@ -6,6 +6,7 @@ import {
   extractReadableMarkdownFromHtml,
   killSandboxSafely,
   parseJsonBody,
+  runSandboxCommandSafe,
   toolboxWorkDir,
   validatePublicHttpUrl,
 } from '../_toolbox.ts'
@@ -37,10 +38,10 @@ function buildScrapeBrowserScript(url: string, screenshot: boolean, waitMs: numb
     '        pass',
     '    if WAIT_MS > 0:',
     '        page.wait_for_timeout(WAIT_MS)',
-    '    data = page.evaluate("""() => {',
+    '    data = page.evaluate(r"""() => {',
     '      const pick = document.querySelector("article") || document.querySelector("main") || document.body;',
     '      const title = (document.title || "").trim();',
-    '      const descEl = document.querySelector("meta[name=description], meta[property=\\"og:description\\"]");',
+    '      const descEl = document.querySelector("meta[name=description], meta[property=\'og:description\']");',
     '      const description = descEl ? (descEl.getAttribute("content") || "").trim() : "";',
     '      const clone = pick ? pick.cloneNode(true) : null;',
     '      if (clone) {',
@@ -234,7 +235,7 @@ export async function handleScrapeRequest(
         await context.sandbox.files.makeDir(workDir)
         const script = buildScrapeBrowserScript(targetUrl, screenshot, waitMs)
         await context.sandbox.files.write(`${workDir}/_scrape.py`, script)
-        const res = await context.sandbox.commands.run('python3 _scrape.py', { cwd: workDir, timeout: 90 })
+        const res = await runSandboxCommandSafe(context.sandbox, 'python3 _scrape.py', { cwd: workDir, timeout: 90 })
         if (Number(res.exitCode) !== 0) {
           if (!markdown) {
             return Response.json({

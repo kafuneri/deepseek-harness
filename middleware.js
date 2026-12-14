@@ -618,12 +618,16 @@ export async function middleware(context) {
         },
       });
     }
-    if (isAgentToolboxPath(path) && !request.headers.get('makers-conversation-id')) {
+    if (isAgentToolboxPath(path)) {
+      const nextHeaders = {
+        'x-public-origin': url.origin,
+      };
+      if (!request.headers.get('makers-conversation-id')) {
+        nextHeaders['makers-conversation-id'] = generateTempToolboxConversationId();
+      }
       return context.next({
         request: {
-          headers: {
-            'makers-conversation-id': generateTempToolboxConversationId(),
-          },
+          headers: nextHeaders,
         },
       });
     }

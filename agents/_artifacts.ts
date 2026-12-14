@@ -112,12 +112,20 @@ function isLoopbackHost(hostname: string): boolean {
   )
 }
 
+function isInternalHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase()
+  return (
+    isLoopbackHost(lower)
+    || lower.endsWith('.qcloudteo.com')
+  )
+}
+
 function parsePublicOrigin(candidate: string | null | undefined): string | undefined {
   if (!candidate || typeof candidate !== 'string') return undefined
   try {
     const parsed = new URL(candidate.trim())
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined
-    if (isLoopbackHost(parsed.hostname)) return undefined
+    if (isInternalHost(parsed.hostname)) return undefined
     return parsed.origin
   } catch {
     return undefined
@@ -126,6 +134,9 @@ function parsePublicOrigin(candidate: string | null | undefined): string | undef
 
 export function requestOrigin(context: any): string | undefined {
   const headers = context?.request?.headers
+  const publicOriginHeader = parsePublicOrigin(readHeader(headers, 'x-public-origin'))
+  if (publicOriginHeader) return publicOriginHeader
+
   const forwardedHost = readHeader(headers, 'x-forwarded-host')?.split(',')[0]?.trim()
   if (forwardedHost) {
     const forwardedProto = readHeader(headers, 'x-forwarded-proto')?.split(',')[0]?.trim() || 'https'

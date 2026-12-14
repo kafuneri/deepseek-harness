@@ -435,8 +435,9 @@ test('middleware protects shell HTML, /dsh.html, /toolbox-ui/* and isolates /too
     const res = await middleware(ctx)
     assert.equal(res.status, 200)
     assert.equal(ctx.nextCalled, true)
-    const injected = (ctx.lastNextInit as { request?: { headers?: Record<string, string> } })?.request?.headers?.['makers-conversation-id']
-    assert.match(String(injected || ''), /^tb-[a-z0-9]+-[0-9a-f]{8}$/)
+    const headersInit = (ctx.lastNextInit as { request?: { headers?: Record<string, string> } })?.request?.headers
+    assert.match(String(headersInit?.['makers-conversation-id'] || ''), /^tb-[a-z0-9]+-[0-9a-f]{8}$/)
+    assert.equal(headersInit?.['x-public-origin'], 'https://example.com')
   }
 
   const customToolCtx = makeContext('https://example.com/toolbox/sandbox', {
@@ -449,7 +450,13 @@ test('middleware protects shell HTML, /dsh.html, /toolbox-ui/* and isolates /too
   })
   const customToolRes = await middleware(customToolCtx)
   assert.equal(customToolRes.status, 200)
-  assert.equal(customToolCtx.lastNextInit, undefined)
+  assert.deepEqual(customToolCtx.lastNextInit, {
+    request: {
+      headers: {
+        'x-public-origin': 'https://example.com',
+      },
+    },
+  })
 
   const zhuqueCtx = makeContext('https://example.com/toolbox/zhuque', {
     method: 'POST',
