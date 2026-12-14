@@ -400,3 +400,63 @@ test('hibernated page enforces auth and /stop injects makers-conversation-id whe
     },
   })
 })
+
+test('middleware protects shell HTML, /dsh.html, /toolbox-ui/* and isolates /toolbox/* conversation IDs', async () => {
+  const env = { ADMIN_PASSWORD: 'my-secret-password', ADMIN_SESSION_SECRET: 'sess-secret' }
+
+  assert.ok(middlewareConfig.matcher.includes('/dsh.html'))
+  assert.ok(middlewareConfig.matcher.includes('/toolbox-ui/:path*'))
+  assert.ok(middlewareConfig.matcher.includes('/toolbox/:path*'))
+
+  for (const protectedHtml of ['https://example.com/dsh.html', 'https://example.com/toolbox-ui/sandbox.html']) {
+    const anonRes = await middleware(makeContext(protectedHtml, { env }))
+    assert.equal(anonRes.status, 200)
+    assert.match(await anonRes.text(), /\/_auth\/login/)
+  }
+
+  const anonAssetRes = await middleware(makeContext('https://example.com/toolbox-ui/shared.css', { env }))
+  assert.equal(anonAssetRes.status, 401)
+
+  const anonApiRes = await middleware(makeContext('https://example.com/toolbox/sandbox', {
+    method: 'POST',
+    env,
+  }))
+  assert.equal(anonApiRes.status, 401)
+
+  const secret = await resolveSessionSecret(env)
+  const jwt = await signSessionJwt(secret, 3600)
+
+  for (const agentToolPath of ['/toolbox/sandbox', '/toolbox/scrape', '/toolbox/convert']) {
+    const ctx = makeContext(`https://example.com${agentToolPath}`, {
+      method: 'POST',
+      headers: { cookie: `${COOKIE_NAME}=${jwt}` },
+      env,
+    })
+    const res = await middleware(ctx)
+    assert.equal(res.status, 200)
+    assert.equal(ctx.nextCalled, true)
+    const injected = (ctx.lastNextInit as { request?: { headers?: Record<string, string> } })?.request?.headers?.['makers-conversation-id']
+    assert.match(String(injected || ''), /^tb-[a-z0-9]+-[0-9a-f]{8}$/)
+  }
+
+  const customToolCtx = makeContext('https://example.com/toolbox/sandbox', {
+    method: 'POST',
+    headers: {
+      cookie: `${COOKIE_NAME}=${jwt}`,
+      'makers-conversation-id': 'debug-keepalive-conv-1',
+    },
+    env,
+  })
+  const customToolRes = await middleware(customToolCtx)
+  assert.equal(customToolRes.status, 200)
+  assert.equal(customToolCtx.lastNextInit, undefined)
+
+  const zhuqueCtx = makeContext('https://example.com/toolbox/zhuque', {
+    method: 'POST',
+    headers: { cookie: `${COOKIE_NAME}=${jwt}` },
+    env,
+  })
+  const zhuqueRes = await middleware(zhuqueCtx)
+  assert.equal(zhuqueRes.status, 200)
+  assert.equal(zhuqueCtx.lastNextInit, undefined)
+})

@@ -101,43 +101,43 @@
 
 ---
 
-## 五、待集成的 4 个顶栏小工具（基座升级完成后推进）
+## 五、已集成的 4 个顶栏小工具
 
 ### 1. 云端无头浏览器 / 脏活沙箱（兼供本机 `agy` 远程调用）
-* **目标路由**：`agents/toolbox/sandbox.ts`
+* [x] **实际路由**：`agents/toolbox/sandbox.ts`（`/toolbox/sandbox`）
 * **功能设计**：
-  * Web 面板 + REST API（带 `Authorization: Bearer <ADMIN_PASSWORD>` 鉴权）。
+  * Web 面板 + REST API（带 `Authorization: Bearer <ADMIN_PASSWORD>` 与 Admin Cookie 双模鉴权）。
   * 封装 `context.sandbox.commands.run`（Shell 执行）、Python 代码片段执行、Playwright（`/usr/bin/chromium`）网页渲染/截图/HTML 转 PDF。
-  * 支持输入可复用的 `conversation_id`（调试态），以及**默认“一次性执行后立即 `kill()`”模式**。
+  * 支持输入可复用的 `conversation_id`（调试态 `keepAlive: true`）及 `mode: "kill"` 手动销毁，以及**默认“一次性执行后立即 `kill()`”模式**。
 * **额度与 Token 消耗**：**0 LLM Token**；仅消耗单次执行的几秒～十几秒 Agents + Sandbox 时长。
 
 ### 2. 网页抓取 & 轻度调研
-* **目标路由**：`agents/toolbox/scrape.ts`
+* [x] **实际路由**：`agents/toolbox/scrape.ts`（`/toolbox/scrape`）
 * **参考仓库**：`TencentEdgeOne/deep-research-agent` 中的 `agents/scrape.ts`
 * **功能设计**：
   * **双模式分级抓取**：
-    1. 静态页面优先走 Agent 原生 `fetch` + 正文提取（**0 Sandbox 消耗**）。
+    1. 静态页面优先走 Agent 原生 `fetch` + HTML→Markdown 提取（**0 Sandbox 消耗**）。
     2. 动态 JS 渲染页面按需拉起 Sandbox `/usr/bin/chromium` 提取 DOM 文本/Markdown/截图，抓完立刻 `kill()`。
-  * **可选一键 AI 总结**：勾选后把抓取的正文直接送给 `AI_GATEWAY_BASE_URL`（电信 `Xing4.1-Preview` `enable_thinking: false`）生成摘要与要点。
+  * **可选一键 AI 总结**：勾选后把抓取的正文直接送给 `AI_GATEWAY_BASE_URL`（关闭思考 `enable_thinking: false`）生成摘要与要点。
 
 ### 3. 多模态文件处理与转换
-* **目标路由**：`agents/toolbox/convert.ts`
+* [x] **实际路由**：`agents/toolbox/convert.ts`（`/toolbox/convert`）
 * **参考仓库**：`TencentEdgeOne/multimodal-file-assistant-agent`、`TencentEdgeOne/csv-analyze-agent`
 * **功能设计（全用已验证预装工具，0 LLM Token，用完立刻 `kill()`）**：
-  * **文档/网页**：HTML / Markdown → 中文 PDF（Chromium `page.pdf()`）；Word `.docx` → 提取文本/转 HTML → PDF（`python-docx` + Chromium）；PDF 压缩（`gs /screen`）、PDF 转 PNG（`pdftoppm`）、PDF 提文字（`pdftotext`）。
-  * **表格/图表**：Excel（`.xlsx`）/ CSV → Markdown 表格预览 + `pandas` + `matplotlib`（绑定 `NotoSansCJK-Regular.ttc`）生成中文统计图。
-  * **图片/轻音视频**：ImageMagick 格式互转与缩放（如转 WebP 缩略图）；FFmpeg 轻操作（视频抽帧、提取音轨 MP3/WAV、`-c copy` 无损剪辑/换封装、短视频转 GIF）。
-  * **体积限制注意**：Cloud Functions / Agents 请求体注意单文件上传上限（免费版一般 ≤ 6 MB）；大文件可通过分片或临时直传处理。
+  * **文档/网页**：HTML / Markdown → 中文 PDF（Chromium `page.pdf()`）；Word `.docx` → 提取文本/转 HTML → PDF（`python-docx` + Chromium）；PDF 压缩（`gs`）、PDF 转 PNG（`pdftoppm`）、PDF 提文字（`pdftotext`）。
+  * **表格/图表**：Excel（`.xlsx`）/ CSV → Markdown 表格预览 + `pandas` + `matplotlib`（通过 `fontTools` `TTCollection` 抽取 `NotoSansCJK-Regular.ttc` 简体中文字体）生成中文统计图。
+  * **图片/轻音视频**：ImageMagick 格式互转与缩放（`webp` / `png` / `jpg` / `avif`）；FFmpeg 轻操作（视频抽帧、提取音轨 MP3/WAV、短视频转 GIF）。
+  * **大文件上传直通**：`<= 3.5 MB` 走 Base64 内联，`> 3.5 MB ~ 23 MB` 走 EdgeOne Blob 预签名 `tmp-uploads/...` 临时直传并在转换完成后立即删除。
 
 ### 4. AI 内容检测小站（朱雀模型）
-* **目标路由**：`edge-functions/toolbox/zhuque.js`（或 `cloud-functions/toolbox/zhuque.ts`）
+* [x] **实际路由**：`edge-functions/toolbox/zhuque.js`（`edge-functions/lib/zhuque-handler.js` → `/toolbox/zhuque`）
 * **功能设计**：
-  * 文本 AIGC 检测（`@makers/zhuque-text`）与图片 AIGC 检测（`zhuque-img`）。
-  * **环境变量独立**：主对话走电信网关（`AI_GATEWAY_*`），朱雀必须走 Makers Models 网关，因此需新增独立变量 `MAKERS_MODELS_API_KEY`（请求 `https://ai-gateway.edgeone.link/v1`）。
-* **额度与 Token 消耗**：**0 Agents / 0 Sandbox 消耗**，消耗 Makers 内置模型每月 **50 万免费 Token**（次月重置）。
+  * 文本 AIGC 检测（调用 `${MAKERS_MODELS_BASE_URL || 'https://ai-gateway.edgeone.link/v1'}/providers/zhuque-text/classify`，展示人类/AI/疑似比例与句级标注）；图片检测提供腾讯朱雀官网直达入口（`https://matrix.tencent.com/ai-detect/`）。
+  * **环境变量独立**：主对话走网关（`AI_GATEWAY_*`），朱雀走 `MAKERS_MODELS_API_KEY`（或请求头 `x-makers-models-key`）。
+* **额度与 Token 消耗**：**0 Agents / 0 Sandbox 消耗**（Edge V8 执行），消耗 Makers 内置模型免费额度。
 
 ---
 
-## 六、后续增强项（待确认后推进）
+## 六、增强项进度
 
-* [ ] **顶栏外壳上线**：编写外壳页 `index.html` + `dsh.html` + 4 个轻前端工具面板，修改 `scripts/prepare-dsh-web.mjs` 配合输出并同步更新 `tests/dsh-web.test.ts`。
+* [x] **顶栏外壳上线**：新增外层外壳 `shell.html`（构建同步至 `index.html` / `public/index.html`）+ `public/dsh.html` + `toolbox-ui/{sandbox,scrape,convert,zhuque}.html`，更新 `scripts/prepare-dsh-web.mjs`、`middleware.js`（HTML 登录保护与 `/toolbox/*` 会话隔离）及全套单测。

@@ -296,12 +296,7 @@ async function uploadFileViaFallbackSet(
   await store.set(blobKey, toArrayBuffer(bytes), { cacheControl: 'private, max-age=300' })
 }
 
-export async function publishWorkspaceArtifacts(
-  context: any,
-  conversationId: string,
-  input: PublishArtifactInput = {},
-  options?: { store?: BlobStoreLike; now?: number },
-): Promise<PublishArtifactResult> {
+function normalizeArtifactTargets(input: PublishArtifactInput = {}): string[] {
   const rawTargets: string[] = Array.isArray(input.paths) && input.paths.length > 0
     ? input.paths.map(item => String(item))
     : typeof input.path === 'string' && input.path.trim()
@@ -314,9 +309,16 @@ export async function publishWorkspaceArtifacts(
     if (!norm) throw new Error(`Invalid artifact path: ${target}`)
     if (!normalizedTargets.includes(norm)) normalizedTargets.push(norm)
   }
-  const effectiveTargets = normalizedTargets.includes('.') ? ['.'] : normalizedTargets
+  return normalizedTargets.includes('.') ? ['.'] : normalizedTargets
+}
 
-  const root = await ensureWorkspace(context, conversationId)
+export async function publishFilesFromSandboxDir(
+  context: any,
+  root: string,
+  input: PublishArtifactInput = {},
+  options?: { store?: BlobStoreLike; now?: number },
+): Promise<PublishArtifactResult> {
+  const effectiveTargets = normalizeArtifactTargets(input)
   const files = await discoverSandboxFiles(context, root, effectiveTargets)
   if (files.length === 0) {
     throw new Error('No publishable files found at the specified workspace path(s).')
@@ -458,4 +460,15 @@ export async function publishWorkspaceArtifacts(
     ...(skippedEmptyFiles.length > 0 ? { skippedEmptyFiles } : {}),
     quota: finalEnforcement.stats,
   }
+}
+
+export async function publishWorkspaceArtifacts(
+  context: any,
+  conversationId: string,
+  input: PublishArtifactInput = {},
+  options?: { store?: BlobStoreLike; now?: number },
+): Promise<PublishArtifactResult> {
+  normalizeArtifactTargets(input)
+  const root = await ensureWorkspace(context, conversationId)
+  return publishFilesFromSandboxDir(context, root, input, options)
 }

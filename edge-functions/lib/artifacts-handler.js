@@ -151,7 +151,7 @@ function timingSafeEqual(a, b) {
   return diff === 0;
 }
 
-function envStr(env, key) {
+export function envStr(env, key) {
   const val = env?.[key];
   return typeof val === 'string' ? val.trim() : '';
 }
@@ -268,7 +268,7 @@ export async function isArtifactRequestAuthenticated(request, env, nowMs = Date.
   return false;
 }
 
-function jsonResponse(data, status = 200) {
+export function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {

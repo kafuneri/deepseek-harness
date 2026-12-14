@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>脏活沙箱 - Toolbox</title>
+  <link rel="stylesheet" href="/toolbox-ui/shared.css" />
+</head>
+<body>
+  <main class="wrap">
+    <header class="head">
+      <div>
+        <h1>云端无头浏览器 / 脏活沙箱 <span class="pill ok">0 LLM Token</span></h1>
+        <p class="sub">CubeBox Debian 13 (3 vCPU / 4 GiB) + Playwright Chromium。默认执行完立刻销毁沙箱，省 1.8 万 vCPU-s 免费额度。</p>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="tabs" id="mode-tabs">
+        <button class="tab active" type="button" data-mode="shell">Shell 命令</button>
+        <button class="tab" type="button" data-mode="python">Python 脚本</button>
+        <button class="tab" type="button" data-mode="screenshot">网页截图</button>
+        <button class="tab" type="button" data-mode="html_to_pdf">HTML → 中文 PDF</button>
+      </div>
+
+      <div class="grid-3">
+        <div class="field">
+          <label for="conv-id">复用 conversation_id（留空则一次性隔离）</label>
+          <input id="conv-id" type="text" class="mono" placeholder="例如 debug-py-1（留空即隔离）" />
+        </div>
+        <div class="field">
+          <label for="timeout">超时时间（1–240 秒）</label>
+          <input id="timeout" type="number" min="1" max="240" value="60" />
+        </div>
+        <div class="field" style="justify-content:flex-end">
+          <label class="check-label"><input id="keep-alive" type="checkbox" /> 调试态保留沙箱（不自动 kill）</label>
+        </div>
+      </div>
+
+      <div id="panel-shell" class="mode-panel">
+        <div class="field">
+          <label for="shell-cmd">Shell 命令</label>
+          <textarea id="shell-cmd" rows="4" class="mono" placeholder="uname -a && nproc && free -h">uname -a && nproc && free -h && df -h /</textarea>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button type="button" class="btn btn-sm" data-preset-shell="uname -a && nproc && free -h && df -h /">系统探针</button>
+          <button type="button" class="btn btn-sm" data-preset-shell="chromium --version && ffmpeg -version | head -n 1 && magick -version | head -n 1">检查预装工具</button>
+        </div>
+      </div>
+
+      <div id="panel-python" class="mode-panel hidden">
+        <div class="field">
+          <label for="py-code">Python 3.12 代码</label>
+          <textarea id="py-code" rows="8" class="mono">import sys, platform
+print("Python:", sys.version.split()[0], platform.machine())</textarea>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button type="button" class="btn btn-sm" id="preset-py-chart">填入中文柱状图示例 (chart.png)</button>
+        </div>
+      </div>
+
+      <div id="panel-screenshot" class="mode-panel hidden">
+        <div class="grid-2">
+          <div class="field">
+            <label for="shot-url">目标网页 URL</label>
+            <input id="shot-url" type="url" placeholder="https://example.com" value="https://example.com" />
+          </div>
+          <div class="field">
+            <label for="shot-wait">额外等待 (ms)</label>
+            <input id="shot-wait" type="number" min="0" max="10000" value="1200" />
+          </div>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <label class="check-label"><input id="shot-full" type="checkbox" checked /> 全页长截图 (fullPage)</label>
+          <label class="check-label">视口宽 <input id="shot-vw" type="number" value="1280" style="width:80px" /></label>
+          <label class="check-label">高 <input id="shot-vh" type="number" value="800" style="width:80px" /></label>
+        </div>
+      </div>
+
+      <div id="panel-html_to_pdf" class="mode-panel hidden">
+        <div class="field">
+          <label for="pdf-html">HTML 内容（若留空则尝试转换下方 URL）</label>
+          <textarea id="pdf-html" rows="6" class="mono">&lt;h1&gt;EdgeOne 云端中文 PDF 实测&lt;/h1&gt;&lt;p&gt;使用 Chromium + Noto Sans CJK SC 渲染。&lt;/p&gt;</textarea>
+        </div>
+        <div class="grid-2" style="margin-top:8px">
+          <div class="field">
+            <label for="pdf-url">或输入公开 URL（HTML 留空时生效）</label>
+            <input id="pdf-url" type="url" placeholder="https://example.com" />
+          </div>
+          <div class="field" style="justify-content:flex-end">
+            <label class="check-label"><input id="pdf-landscape" type="checkbox" /> 横向 A4 (landscape)</label>
+          </div>
+        </div>
+      </div>
+
+      <div id="publish-paths-wrap" class="field">
+        <label for="publish-paths">可选：导出产物文件（逗号分隔相对路径，自动存 /artifacts/）</label>
+        <input id="publish-paths" type="text" class="mono" placeholder="例如：chart.png, output.pdf" />
+      </div>
+
+      <div class="row">
+        <button id="run-btn" type="button" class="btn btn-primary">执行任务</button>
+        <button id="kill-btn" type="button" class="btn btn-danger">销毁当前调试沙箱</button>
+        <span id="status-text" class="sub" style="margin:0"></span>
+      </div>
+    </section>
+
+    <section id="result-card" class="card hidden">
+      <div class="row-between">
+        <strong>执行结果</strong>
+        <div id="result-pills" class="row" style="gap:6px"></div>
+      </div>
+      <div id="result-error" class="notice error hidden"></div>
+      <div id="stdout-wrap" class="field hidden">
+        <label>STDOUT</label>
+        <pre id="stdout-pre" class="terminal"></pre>
+      </div>
+      <div id="stderr-wrap" class="field hidden">
+        <label>STDERR</label>
+        <pre id="stderr-pre" class="terminal"></pre>
+      </div>
+      <div id="artifact-box" class="hidden"></div>
+    </section>
+
+    <details class="card">
+      <summary style="cursor:pointer;font-weight:600">供本机 agy / 脚本远程调用示例（Bearer Auth）</summary>
+      <pre class="terminal" id="curl-sample"></pre>
+    </details>
+  </main>
+
+  <script src="/toolbox-ui/shared.js"></script>
+  <script>
+    (() => {
+      let mode = 'shell';
+      const tabs = document.querySelectorAll('#mode-tabs .tab');
+      const panels = document.querySelectorAll('.mode-panel');
+      const publishWrap = document.getElementById('publish-paths-wrap');
+      const runBtn = document.getElementById('run-btn');
+      const killBtn = document.getElementById('kill-btn');
+      const statusText = document.getElementById('status-text');
+      const resultCard = document.getElementById('result-card');
+      const resultPills = document.getElementById('result-pills');
+      const resultErr = document.getElementById('result-error');
+      const stdoutWrap = document.getElementById('stdout-wrap');
+      const stdoutPre = document.getElementById('stdout-pre');
+      const stderrWrap = document.getElementById('stderr-wrap');
+      const stderrPre = document.getElementById('stderr-pre');
+      const artifactBox = document.getElementById('artifact-box');
+      const curlSample = document.getElementById('curl-sample');
+
+      const updateCurl = () => {
+        curlSample.textContent =
+`curl -X POST "${location.origin}/toolbox/sandbox" \\
+  -H "Authorization: Bearer <ADMIN_PASSWORD>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"mode":"shell","command":"uname -a && python3 --version"}'`;
+      };
+      updateCurl();
+
+      tabs.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          mode = btn.dataset.mode;
+          tabs.forEach((t) => t.classList.toggle('active', t === btn));
+          panels.forEach((p) => p.classList.toggle('hidden', p.id !== `panel-${mode}`));
+          publishWrap.classList.toggle('hidden', mode === 'screenshot' || mode === 'html_to_pdf');
+        });
+      });
+
+      document.querySelectorAll('[data-preset-shell]').forEach((b) => {
+        b.addEventListener('click', () => {
+          document.getElementById('shell-cmd').value = b.getAttribute('data-preset-shell');
+        });
+      });
+
+      document.getElementById('preset-py-chart').addEventListener('click', () => {
+        document.getElementById('py-code').value = [
+          'import matplotlib',
+          'matplotlib.use("Agg")',
+          'import matplotlib.pyplot as plt',
+          'from matplotlib.font_manager import FontProperties',
+          'from fontTools.ttLib import TTCollection',
+          'col = TTCollection("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")',
+          'sc = next((f for f in col.fonts if any("Noto Sans CJK SC" in (r.toUnicode() if hasattr(r, "toUnicode") else "") for r in f["name"].names)), col.fonts[-1])',
+          'sc.save("/tmp/sc.ttf")',
+          'fp = FontProperties(fname="/tmp/sc.ttf")',
+          'plt.figure(figsize=(6, 3.6), dpi=150)',
+          'plt.bar(["Shell", "Python", "Chromium", "FFmpeg"], [12, 28, 35, 19], color="#3b63f6")',
+          'plt.title("沙箱中文图表测试", fontproperties=fp)',
+          'plt.tight_layout()',
+          'plt.savefig("chart.png")',
+          'print("SAVED chart.png")',
+        ].join('\n');
+        document.getElementById('publish-paths').value = 'chart.png';
+      });
+
+      const run = async (overrideMode) => {
+        const execMode = overrideMode || mode;
+        const convId = document.getElementById('conv-id').value.trim();
+        const timeout = Number(document.getElementById('timeout').value) || 60;
+        const keepAlive = document.getElementById('keep-alive').checked;
+        const payload = { mode: execMode, timeout, keepAlive };
+
+        if (execMode === 'shell') {
+          payload.command = document.getElementById('shell-cmd').value;
+        } else if (execMode === 'python') {
+          payload.code = document.getElementById('py-code').value;
+        } else if (execMode === 'screenshot') {
+          payload.url = document.getElementById('shot-url').value.trim();
+          payload.waitMs = Number(document.getElementById('shot-wait').value) || 1200;
+          payload.fullPage = document.getElementById('shot-full').checked;
+          payload.viewportWidth = Number(document.getElementById('shot-vw').value) || 1280;
+          payload.viewportHeight = Number(document.getElementById('shot-vh').value) || 800;
+        } else if (execMode === 'html_to_pdf') {
+          payload.html = document.getElementById('pdf-html').value;
+          payload.url = document.getElementById('pdf-url').value.trim();
+          payload.landscape = document.getElementById('pdf-landscape').checked;
+        }
+
+        if (execMode === 'shell' || execMode === 'python') {
+          const paths = document.getElementById('publish-paths').value.split(',').map((s) => s.trim()).filter(Boolean);
+          if (paths.length) payload.publishPaths = paths;
+        }
+
+        runBtn.disabled = true;
+        killBtn.disabled = true;
+        statusText.textContent = execMode === 'kill' ? '正在销毁沙箱…' : '正在沙箱执行…';
+
+        try {
+          const headers = convId ? { 'makers-conversation-id': convId } : {};
+          const data = await window.TB.apiJson('/toolbox/sandbox', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(payload),
+          });
+          resultCard.classList.remove('hidden');
+          resultErr.classList.add('hidden');
+          const pills = [
+            `<span class="pill ${data.ok ? 'ok' : 'danger'}">${data.ok ? '成功' : '失败'}</span>`,
+            `<span class="pill">${window.TB.escapeHtml(data.mode)}</span>`,
+            data.durationMs !== undefined ? `<span class="pill">${data.durationMs} ms</span>` : '',
+            data.exitCode !== undefined ? `<span class="pill">exit ${data.exitCode}</span>` : '',
+            `<span class="pill ${data.sandboxKilled ? 'accent' : 'warn'}">${data.sandboxKilled ? '沙箱已自动销毁' : '沙箱保留中'}</span>`,
+          ].filter(Boolean);
+          resultPills.innerHTML = pills.join('');
+
+          if (data.stdout) {
+            stdoutPre.textContent = data.stdout;
+            stdoutWrap.classList.remove('hidden');
+          } else {
+            stdoutWrap.classList.add('hidden');
+          }
+          if (data.stderr) {
+            stderrPre.textContent = data.stderr;
+            stderrWrap.classList.remove('hidden');
+          } else {
+            stderrWrap.classList.add('hidden');
+          }
+          if (data.publishError) {
+            resultErr.textContent = '产物发布失败: ' + data.publishError;
+            resultErr.classList.remove('hidden');
+          }
+          window.TB.renderArtifact(artifactBox, data.artifact);
+          statusText.textContent = '完成';
+        } catch (err) {
+          resultCard.classList.remove('hidden');
+          resultPills.innerHTML = '<span class="pill danger">请求失败</span>';
+          resultErr.textContent = err instanceof Error ? err.message : String(err);
+          resultErr.classList.remove('hidden');
+          stdoutWrap.classList.add('hidden');
+          stderrWrap.classList.add('hidden');
+          artifactBox.classList.add('hidden');
+          statusText.textContent = '';
+        } finally {
+          runBtn.disabled = false;
+          killBtn.disabled = false;
+        }
+      };
+
+      runBtn.addEventListener('click', () => run());
+      killBtn.addEventListener('click', () => run('kill'));
+    })();
+  </script>
+</body>
+</html>

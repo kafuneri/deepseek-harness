@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>网页抓取与调研 - Toolbox</title>
+  <link rel="stylesheet" href="/toolbox-ui/shared.css" />
+</head>
+<body>
+  <main class="wrap">
+    <header class="head">
+      <div>
+        <h1>网页抓取 &amp; 轻度调研 <span class="pill ok">智能分级</span></h1>
+        <p class="sub">静态页面优先走原生 Fetch（0 Sandbox 消耗），动态 SPA 或勾选截图按需拉起 Chromium 抓完即 kill()；可选 AI 摘要。</p>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="grid-2">
+        <div class="field">
+          <label for="scrape-url">目标网页 URL</label>
+          <input id="scrape-url" type="url" placeholder="https://example.com" value="https://example.com" />
+        </div>
+        <div class="field">
+          <label for="scrape-mode">抓取策略</label>
+          <select id="scrape-mode">
+            <option value="auto" selected>智能分级：Fetch 优先，SPA 自动切无头浏览器</option>
+            <option value="fetch">仅 Fetch 提取（强制 0 Sandbox 消耗）</option>
+            <option value="browser">无头浏览器 Chromium（渲染后提取）</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row">
+        <label class="check-label"><input id="opt-summarize" type="checkbox" checked /> 一键 AI 总结（无思考模式省 Token）</label>
+        <label class="check-label"><input id="opt-screenshot" type="checkbox" /> 截取全页长图（需启动浏览器）</label>
+        <label class="check-label"><input id="opt-save-md" type="checkbox" /> 保存 Markdown 到产物仓库</label>
+      </div>
+
+      <div id="prompt-wrap" class="field">
+        <label for="summary-prompt">可选：自定义 AI 总结要求</label>
+        <input id="summary-prompt" type="text" placeholder="留空则使用默认中文要点总结 Prompt" />
+      </div>
+
+      <div class="row">
+        <button id="go-btn" type="button" class="btn btn-primary">开始抓取</button>
+        <span id="status-text" class="sub" style="margin:0"></span>
+      </div>
+    </section>
+
+    <section id="result-card" class="card hidden">
+      <div class="row-between">
+        <div>
+          <strong id="page-title">抓取结果</strong>
+          <div id="page-url" class="sub" style="word-break:break-all"></div>
+        </div>
+        <div id="meta-pills" class="row" style="gap:6px"></div>
+      </div>
+
+      <div id="err-box" class="notice error hidden"></div>
+
+      <div class="tabs" id="out-tabs">
+        <button class="tab active" type="button" data-out="summary">AI 摘要</button>
+        <button class="tab" type="button" data-out="markdown">正文 Markdown</button>
+        <button class="tab" type="button" data-out="links">提取链接</button>
+        <button class="tab" type="button" data-out="artifact">截图 / 产物</button>
+      </div>
+
+      <div id="view-summary">
+        <div class="row-between" style="margin-bottom:8px">
+          <span id="summary-model" class="pill accent hidden"></span>
+          <button type="button" class="btn btn-sm" id="copy-summary">复制摘要</button>
+        </div>
+        <pre id="summary-pre" class="terminal"></pre>
+      </div>
+
+      <div id="view-markdown" class="hidden">
+        <div class="row-between" style="margin-bottom:8px">
+          <span id="md-len" class="pill"></span>
+          <button type="button" class="btn btn-sm" id="copy-md">复制 Markdown</button>
+        </div>
+        <pre id="md-pre" class="terminal"></pre>
+      </div>
+
+      <div id="view-links" class="hidden">
+        <ul id="links-list" class="file-list"></ul>
+      </div>
+
+      <div id="view-artifact" class="hidden">
+        <div id="artifact-box"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/toolbox-ui/shared.js"></script>
+  <script>
+    (() => {
+      const summarizeCheck = document.getElementById('opt-summarize');
+      const promptWrap = document.getElementById('prompt-wrap');
+      summarizeCheck.addEventListener('change', () => {
+        promptWrap.classList.toggle('hidden', !summarizeCheck.checked);
+      });
+
+      const outTabs = document.querySelectorAll('#out-tabs .tab');
+      const setTab = (name) => {
+        outTabs.forEach((t) => t.classList.toggle('active', t.dataset.out === name));
+        ['summary', 'markdown', 'links', 'artifact'].forEach((v) => {
+          document.getElementById(`view-${v}`).classList.toggle('hidden', v !== name);
+        });
+      };
+      outTabs.forEach((t) => t.addEventListener('click', () => setTab(t.dataset.out)));
+
+      document.getElementById('copy-summary').addEventListener('click', () => {
+        window.TB.copyText(document.getElementById('summary-pre').textContent || '');
+      });
+      document.getElementById('copy-md').addEventListener('click', () => {
+        window.TB.copyText(document.getElementById('md-pre').textContent || '');
+      });
+
+      const goBtn = document.getElementById('go-btn');
+      const statusText = document.getElementById('status-text');
+      const resultCard = document.getElementById('result-card');
+      const errBox = document.getElementById('err-box');
+
+      goBtn.addEventListener('click', async () => {
+        const url = document.getElementById('scrape-url').value.trim();
+        if (!url) return window.TB.showToast('请输入 URL', 'error');
+
+        goBtn.disabled = true;
+        statusText.textContent = '正在抓取并解析…';
+        try {
+          const data = await window.TB.apiJson('/toolbox/scrape', {
+            method: 'POST',
+            body: JSON.stringify({
+              url,
+              mode: document.getElementById('scrape-mode').value,
+              screenshot: document.getElementById('opt-screenshot').checked,
+              summarize: document.getElementById('opt-summarize').checked,
+              saveArtifact: document.getElementById('opt-save-md').checked,
+              summaryPrompt: document.getElementById('summary-prompt').value.trim(),
+            }),
+          });
+          resultCard.classList.remove('hidden');
+          errBox.classList.add('hidden');
+          document.getElementById('page-title').textContent = data.title || '(无标题页面)';
+          document.getElementById('page-url').textContent = data.finalUrl || data.url;
+          document.getElementById('meta-pills').innerHTML = [
+            `<span class="pill accent">引擎: ${window.TB.escapeHtml(data.engine)}</span>`,
+            `<span class="pill ${data.sandboxUsed ? 'warn' : 'ok'}">${data.sandboxUsed ? '已使用沙箱并销毁' : '0 沙箱消耗'}</span>`,
+            `<span class="pill">${data.durationMs} ms</span>`,
+          ].join('');
+
+          const sumModelEl = document.getElementById('summary-model');
+          if (data.summary) {
+            sumModelEl.textContent = `模型: ${data.summaryModel || 'AI Gateway'}`;
+            sumModelEl.classList.remove('hidden');
+            document.getElementById('summary-pre').textContent = data.summary;
+          } else if (data.summaryError) {
+            sumModelEl.classList.add('hidden');
+            document.getElementById('summary-pre').textContent = `AI 摘要失败：${data.summaryError}`;
+          } else {
+            sumModelEl.classList.add('hidden');
+            document.getElementById('summary-pre').textContent = '(未启用 AI 总结)';
+          }
+
+          document.getElementById('md-len').textContent = `${data.textLength || 0} 字符`;
+          document.getElementById('md-pre').textContent = data.markdown || '(未提取到正文内容)';
+
+          const links = Array.isArray(data.links) ? data.links : [];
+          document.getElementById('links-list').innerHTML = links.length === 0
+            ? '<li><span class="sub">无外部链接</span></li>'
+            : links.map((l) => `<li><span><a href="${window.TB.escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer">${window.TB.escapeHtml(l.text)}</a></span><span class="sub" style="margin:0;word-break:break-all">${window.TB.escapeHtml(l.url)}</span></li>`).join('');
+
+          window.TB.renderArtifact(document.getElementById('artifact-box'), data.artifact);
+          if (!data.artifact) {
+            document.getElementById('artifact-box').classList.remove('hidden');
+            document.getElementById('artifact-box').innerHTML = '<div class="notice">本次未保存截图或产物。</div>';
+          }
+          setTab(data.summary ? 'summary' : 'markdown');
+          statusText.textContent = '完成';
+        } catch (err) {
+          resultCard.classList.remove('hidden');
+          errBox.textContent = err instanceof Error ? err.message : String(err);
+          errBox.classList.remove('hidden');
+          statusText.textContent = '';
+        } finally {
+          goBtn.disabled = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

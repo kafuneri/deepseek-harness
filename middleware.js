@@ -496,6 +496,31 @@ function isStopPath(path) {
   return path === '/stop' || path.startsWith('/stop/');
 }
 
+function isAgentToolboxPath(path) {
+  return path === '/toolbox/sandbox' || path === '/toolbox/scrape' || path === '/toolbox/convert';
+}
+
+function isShellOrUiPath(path) {
+  return path === '/'
+    || path === '/index.html'
+    || path === '/dsh.html'
+    || path.startsWith('/toolbox-ui/');
+}
+
+function isHtmlResourcePath(path, request) {
+  return path === '/'
+    || path === '/index.html'
+    || path === '/dsh.html'
+    || path.endsWith('.html')
+    || acceptsHtml(request);
+}
+
+function generateTempToolboxConversationId() {
+  const buf = new Uint8Array(4);
+  crypto.getRandomValues(buf);
+  return `tb-${Date.now().toString(36)}-${bytesToHex(buf)}`;
+}
+
 function acceptsHtml(request) {
   return (request.headers.get('accept') || '').toLowerCase().includes('text/html');
 }
@@ -531,8 +556,7 @@ export async function middleware(context) {
 
   if (!adminPassword) {
     if (
-      path === '/'
-      || path === '/index.html'
+      (isShellOrUiPath(path) && isHtmlResourcePath(path, request))
       || ((path === '/_auth/login' || path === '/_auth/hibernated') && method === 'GET')
       || (method === 'GET' && (isArtifactPath(path) || isAgentArtifactPath(path)) && acceptsHtml(request))
     ) {
@@ -584,11 +608,6 @@ export async function middleware(context) {
 
   const authenticated = await isRequestAuthenticated(request, env);
 
-  if (path === '/' || path === '/index.html') {
-    if (authenticated) return context.next();
-    return loginPageResponse();
-  }
-
   if (authenticated) {
     if ((isAgentArtifactPath(path) || isStopPath(path)) && !request.headers.get('makers-conversation-id')) {
       return context.next({
@@ -599,7 +618,20 @@ export async function middleware(context) {
         },
       });
     }
+    if (isAgentToolboxPath(path) && !request.headers.get('makers-conversation-id')) {
+      return context.next({
+        request: {
+          headers: {
+            'makers-conversation-id': generateTempToolboxConversationId(),
+          },
+        },
+      });
+    }
     return context.next();
+  }
+
+  if (isShellOrUiPath(path) && isHtmlResourcePath(path, request)) {
+    return loginPageResponse();
   }
   if (method === 'GET' && (isArtifactPath(path) || isAgentArtifactPath(path)) && acceptsHtml(request)) {
     return loginPageResponse();
@@ -611,6 +643,8 @@ export const config = {
   matcher: [
     '/',
     '/index.html',
+    '/dsh.html',
+    '/toolbox-ui/:path*',
     '/_auth/:path*',
     '/api/:path*',
     '/rpc/:path*',

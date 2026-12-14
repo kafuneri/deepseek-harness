@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>多模态文件转换 - Toolbox</title>
+  <link rel="stylesheet" href="/toolbox-ui/shared.css" />
+</head>
+<body>
+  <main class="wrap">
+    <header class="head">
+      <div>
+        <h1>多模态文件处理与转换 <span class="pill ok">0 LLM Token</span></h1>
+        <p class="sub">基于沙箱 Chromium / Ghostscript / Poppler / Python / ImageMagick / FFmpeg；大于 3.5 MB 自动走 Blob 直传中转，上限 23 MB，用完即销毁。</p>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="grid-2">
+        <div class="field">
+          <label for="action-select">处理动作</label>
+          <select id="action-select">
+            <optgroup label="文档与 PDF">
+              <option value="md_to_pdf">Markdown → 中文 PDF (Chromium)</option>
+              <option value="html_to_pdf">HTML → 中文 PDF (Chromium)</option>
+              <option value="docx_to_pdf">Word (.docx) → 中文 PDF (python-docx + Chromium)</option>
+              <option value="pdf_compress">PDF 体积压缩 (Ghostscript)</option>
+              <option value="pdf_to_images">PDF 每页转 PNG 图片 (pdftoppm)</option>
+              <option value="pdf_to_text">PDF 提取纯文本 (pdftotext)</option>
+            </optgroup>
+            <optgroup label="表格与统计图表">
+              <option value="table_analyze">Excel / CSV 分析预览 + 中文统计图 (pandas + matplotlib)</option>
+            </optgroup>
+            <optgroup label="图像处理">
+              <option value="image_convert">图片格式转换 / 缩放压缩 (ImageMagick)</option>
+            </optgroup>
+            <optgroup label="轻音视频 (FFmpeg)">
+              <option value="media_extract_audio">音视频提取音轨 (MP3 / WAV)</option>
+              <option value="video_to_gif">短视频转高清 GIF</option>
+              <option value="video_frame">视频关键帧截图 (PNG)</option>
+            </optgroup>
+          </select>
+        </div>
+        <div id="options-box" class="grid-2"></div>
+      </div>
+
+      <div id="dropzone" class="dropzone" tabindex="0">
+        <input id="file-input" type="file" class="hidden" />
+        <div id="drop-label">点击选择文件或拖拽到此处（最大 23 MB）</div>
+      </div>
+
+      <div id="text-wrap" class="field">
+        <div class="row-between">
+          <label for="text-input">或直接粘贴文本内容（仅 Markdown / HTML / CSV 支持）</label>
+          <button id="sample-btn" type="button" class="btn btn-sm">填入示例</button>
+        </div>
+        <textarea id="text-input" rows="7" class="mono" placeholder="输入 Markdown、HTML 或 CSV 文本…"></textarea>
+      </div>
+
+      <div class="row">
+        <button id="convert-btn" type="button" class="btn btn-primary">开始处理</button>
+        <button id="clear-file-btn" type="button" class="btn hidden">清除已选文件</button>
+        <span id="status-text" class="sub" style="margin:0"></span>
+      </div>
+    </section>
+
+    <section id="result-card" class="card hidden">
+      <div class="row-between">
+        <strong>处理结果</strong>
+        <div id="result-pills" class="row" style="gap:6px"></div>
+      </div>
+      <div id="err-box" class="notice error hidden"></div>
+      <div id="text-out-wrap" class="field hidden">
+        <div class="row-between">
+          <label>文本 / 表格预览</label>
+          <button id="copy-out-btn" type="button" class="btn btn-sm">复制预览</button>
+        </div>
+        <pre id="text-out-pre" class="terminal"></pre>
+      </div>
+      <div id="artifact-box" class="hidden"></div>
+    </section>
+  </main>
+
+  <script src="/toolbox-ui/shared.js"></script>
+  <script>
+    (() => {
+      const actionSel = document.getElementById('action-select');
+      const optionsBox = document.getElementById('options-box');
+      const dropzone = document.getElementById('dropzone');
+      const fileInput = document.getElementById('file-input');
+      const dropLabel = document.getElementById('drop-label');
+      const clearFileBtn = document.getElementById('clear-file-btn');
+      const textWrap = document.getElementById('text-wrap');
+      const textInput = document.getElementById('text-input');
+      const convertBtn = document.getElementById('convert-btn');
+      const statusText = document.getElementById('status-text');
+      const resultCard = document.getElementById('result-card');
+      const resultPills = document.getElementById('result-pills');
+      const errBox = document.getElementById('err-box');
+      const textOutWrap = document.getElementById('text-out-wrap');
+      const textOutPre = document.getElementById('text-out-pre');
+      const artifactBox = document.getElementById('artifact-box');
+
+      let selectedFile = null;
+      const TEXT_ACTIONS = new Set(['md_to_pdf', 'html_to_pdf', 'table_analyze']);
+
+      const renderOptions = () => {
+        const a = actionSel.value;
+        textWrap.classList.toggle('hidden', !TEXT_ACTIONS.has(a));
+        if (a === 'pdf_compress') {
+          optionsBox.innerHTML = `<div class="field"><label>压缩档位</label><select id="opt-quality"><option value="ebook" selected>ebook（清晰均衡 150dpi）</option><option value="screen">screen（极限最小 72dpi）</option><option value="printer">printer（印刷高清 300dpi）</option></select></div>`;
+        } else if (a === 'pdf_to_images') {
+          optionsBox.innerHTML = `<div class="field"><label>DPI (72–300)</label><input id="opt-dpi" type="number" min="72" max="300" value="150" /></div><div class="field"><label>最多页数 (1–20)</label><input id="opt-maxPages" type="number" min="1" max="20" value="10" /></div>`;
+        } else if (a === 'image_convert') {
+          optionsBox.innerHTML = `<div class="field"><label>输出格式</label><select id="opt-format"><option value="webp" selected>WebP</option><option value="png">PNG</option><option value="jpg">JPG</option><option value="avif">AVIF</option></select></div><div class="field"><label>缩放最大宽 (可选 px)</label><input id="opt-maxWidth" type="number" min="32" max="4096" placeholder="原尺寸留空" /></div><div class="field"><label>质量 (10–100)</label><input id="opt-quality" type="number" min="10" max="100" value="82" /></div>`;
+        } else if (a === 'media_extract_audio') {
+          optionsBox.innerHTML = `<div class="field"><label>音频格式</label><select id="opt-format"><option value="mp3" selected>MP3</option><option value="wav">WAV</option></select></div><div class="field"><label>比特率 (kbps)</label><input id="opt-bitrateKbps" type="number" min="64" max="320" value="128" /></div>`;
+        } else if (a === 'video_to_gif') {
+          optionsBox.innerHTML = `<div class="field"><label>起始秒数</label><input id="opt-startSec" type="number" min="0" value="0" /></div><div class="field"><label>时长 (1–20s)</label><input id="opt-durationSec" type="number" min="1" max="20" value="5" /></div><div class="field"><label>帧率 FPS (5–15)</label><input id="opt-fps" type="number" min="5" max="15" value="10" /></div><div class="field"><label>宽度 px (240–720)</label><input id="opt-width" type="number" min="240" max="720" value="480" /></div>`;
+        } else if (a === 'video_frame') {
+          optionsBox.innerHTML = `<div class="field"><label>截取时间点 (秒)</label><input id="opt-timeSec" type="number" min="0" step="0.5" value="1" /></div>`;
+        } else {
+          optionsBox.innerHTML = '<div class="notice" style="align-self:end">直接上传或输入内容即可执行，无需额外参数。</div>';
+        }
+      };
+
+      const collectOptions = () => {
+        const opts = {};
+        for (const el of optionsBox.querySelectorAll('[id^="opt-"]')) {
+          const key = el.id.slice(4);
+          if (el.value === '') continue;
+          opts[key] = el.type === 'number' ? Number(el.value) : el.value;
+        }
+        return opts;
+      };
+
+      const setFile = (file) => {
+        if (!file) {
+          selectedFile = null;
+          dropLabel.textContent = '点击选择文件或拖拽到此处（最大 23 MB）';
+          clearFileBtn.classList.add('hidden');
+          return;
+        }
+        if (file.size <= 0 || file.size > window.TB.MAX_FILE_BYTES) {
+          window.TB.showToast('文件大小需在 1 B 到 23 MB 之间', 'error');
+          return;
+        }
+        selectedFile = file;
+        const modeNote = file.size > window.TB.INLINE_MAX_BYTES ? '将自动走 Blob 直传' : '直传内联';
+        dropLabel.textContent = `已选择: ${file.name} (${window.TB.formatBytes(file.size)} · ${modeNote})`;
+        clearFileBtn.classList.remove('hidden');
+      };
+
+      actionSel.addEventListener('change', renderOptions);
+      renderOptions();
+
+      dropzone.addEventListener('click', () => fileInput.click());
+      dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('drag'); });
+      dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
+      dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('drag');
+        if (e.dataTransfer?.files?.[0]) setFile(e.dataTransfer.files[0]);
+      });
+      fileInput.addEventListener('change', () => {
+        if (fileInput.files?.[0]) setFile(fileInput.files[0]);
+      });
+      clearFileBtn.addEventListener('click', () => {
+        fileInput.value = '';
+        setFile(null);
+      });
+
+      document.getElementById('sample-btn').addEventListener('click', () => {
+        const a = actionSel.value;
+        if (a === 'md_to_pdf') {
+          textInput.value = '# 月度测试报告\n\n> 由 EdgeOne 沙箱 Chromium 无头渲染生成，支持中文与表格。\n\n| 工具 | 引擎 | LLM 消耗 |\n|---|---|---|\n| 脏活沙箱 | Shell / Playwright | 0 |\n| 文件转换 | Ghostscript / FFmpeg | 0 |\n\n- 中文宋体 / 黑体自动匹配\n- 转换完毕自动销毁沙箱释放额度\n';
+        } else if (a === 'html_to_pdf') {
+          textInput.value = '<h1>HTML 转中文 PDF 测试</h1><p>这是一段由云端沙箱渲染的中文段落。</p><table border="1" cellpadding="6"><tr><th>项目</th><th>数值</th></tr><tr><td>CPU</td><td>3 vCPU</td></tr><tr><td>内存</td><td>4 GiB</td></tr></table>';
+        } else if (a === 'table_analyze') {
+          textInput.value = '类别,耗时秒,成功率\n静态Fetch,0.4,99.5\nPlaywright截图,3.2,98.0\nPDF压缩,1.1,100.0\n中文图表,1.8,100.0\n';
+        }
+      });
+
+      document.getElementById('copy-out-btn').addEventListener('click', () => {
+        window.TB.copyText(textOutPre.textContent || '');
+      });
+
+      convertBtn.addEventListener('click', async () => {
+        const action = actionSel.value;
+        const body = { action, options: collectOptions() };
+        if (selectedFile) {
+          body.filename = selectedFile.name;
+        } else if (TEXT_ACTIONS.has(action) && textInput.value.trim()) {
+          body.textContent = textInput.value;
+        } else {
+          window.TB.showToast('请先选择文件或填入内容', 'error');
+          return;
+        }
+
+        convertBtn.disabled = true;
+        statusText.textContent = '准备上传并处理…';
+        try {
+          if (selectedFile) {
+            if (selectedFile.size > window.TB.INLINE_MAX_BYTES) {
+              body.tempKey = await window.TB.uploadViaPresign(selectedFile, (msg) => { statusText.textContent = msg; });
+            } else {
+              body.contentBase64 = await window.TB.fileToBase64(selectedFile);
+            }
+          }
+          statusText.textContent = '正在云端沙箱处理…';
+          const data = await window.TB.apiJson('/toolbox/convert', {
+            method: 'POST',
+            body: JSON.stringify(body),
+          });
+          resultCard.classList.remove('hidden');
+          errBox.classList.add('hidden');
+
+          const pills = [
+            '<span class="pill ok">完成</span>',
+            `<span class="pill">${data.durationMs} ms</span>`,
+            '<span class="pill accent">沙箱已销毁</span>',
+          ];
+          if (data.savedPercent !== undefined) {
+            pills.push(`<span class="pill ok">压缩节省 ${data.savedPercent}% (${window.TB.formatBytes(data.originalBytes)} → ${window.TB.formatBytes(data.compressedBytes)})</span>`);
+          }
+          if (data.rows !== undefined) {
+            pills.push(`<span class="pill">${data.rows} 行 × ${data.cols} 列</span>`);
+          }
+          resultPills.innerHTML = pills.join('');
+
+          const preview = data.markdownPreview || data.textPreview || data.note || '';
+          if (preview) {
+            textOutPre.textContent = preview;
+            textOutWrap.classList.remove('hidden');
+          } else {
+            textOutWrap.classList.add('hidden');
+          }
+          window.TB.renderArtifact(artifactBox, data.artifact);
+          statusText.textContent = '';
+        } catch (err) {
+          resultCard.classList.remove('hidden');
+          resultPills.innerHTML = '<span class="pill danger">处理失败</span>';
+          errBox.textContent = err instanceof Error ? err.message : String(err);
+          errBox.classList.remove('hidden');
+          textOutWrap.classList.add('hidden');
+          artifactBox.classList.add('hidden');
+          statusText.textContent = '';
+        } finally {
+          convertBtn.disabled = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 test('build preparation installs the official DSH Web plugin graph', async () => {
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8')
+  const html = await readFile(new URL('../public/dsh.html', import.meta.url), 'utf8')
   assert.match(html, /window\.__DSH_BOOT__/)
   assert.match(html, /@deepseek-ai\/dsh-client-ui-conversation/)
   assert.match(html, /@deepseek-ai\/dsh-client-ui-trajectory/)
@@ -16,7 +16,7 @@ test('Makers connection bundle uses SSE and injects conversation routing', async
     new URL('../public/plugins/@deepseek-ai/dsh-client-connection/client.js', import.meta.url),
     'utf8',
   )
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8')
+  const html = await readFile(new URL('../public/dsh.html', import.meta.url), 'utf8')
   assert.match(connection, /readSse\(MUX_EVENTS_PATH/)
   assert.match(connection, /readSse\(HOST_EVENTS_PATH/)
   assert.match(html, /makers-conversation-id/)
@@ -70,7 +70,7 @@ test('workspace UI shows a single cloud workspace without switching', async () =
     new URL('../public/plugins/@deepseek-ai/dsh-client-ui-workspace/client.js', import.meta.url),
     'utf8',
   )
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8')
+  const html = await readFile(new URL('../public/dsh.html', import.meta.url), 'utf8')
   assert.match(conversation, /"hero.cloudWorkspace": "云端工作区"/)
   assert.match(conversation, /"hero.cloudWorkspace": "Cloud Workspace"/)
   assert.doesNotMatch(conversation, /hero.workspaceLocked/)
@@ -84,15 +84,22 @@ test('workspace UI shows a single cloud workspace without switching', async () =
 })
 
 test('charset is declared in the first 1024 bytes before overlay copy', async () => {
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8')
-  const charset = html.match(/<meta\s+charset=["']utf-8["']\s*\/?>/i)
-  assert.ok(charset?.index != null, 'missing utf-8 charset meta')
-  assert.ok(
-    Buffer.byteLength(html.slice(0, charset.index), 'utf8') < 1024,
-    'charset must be inside the HTML5 encoding-sniff window',
-  )
-  assert.ok(charset.index < html.indexOf('window.__DSH_BOOT__'))
-  assert.ok(charset.index < html.indexOf('产物仓库'))
+  const [dshHtml, shellHtml, publicShellHtml] = await Promise.all([
+    readFile(new URL('../public/dsh.html', import.meta.url), 'utf8'),
+    readFile(new URL('../index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+  ])
+  for (const doc of [dshHtml, shellHtml, publicShellHtml]) {
+    const charset = doc.match(/<meta\s+charset=["']utf-8["']\s*\/?>/i)
+    assert.ok(charset?.index != null, 'missing utf-8 charset meta')
+    assert.ok(
+      Buffer.byteLength(doc.slice(0, charset.index), 'utf8') < 1024,
+      'charset must be inside the HTML5 encoding-sniff window',
+    )
+  }
+  const dshCharset = dshHtml.match(/<meta\s+charset=["']utf-8["']\s*\/?>/i)!
+  assert.ok(dshCharset.index! < dshHtml.indexOf('window.__DSH_BOOT__'))
+  assert.ok(dshCharset.index! < dshHtml.indexOf('产物仓库'))
 })
 
 test('locale defaults from hostname instead of the browser language', async () => {
@@ -108,7 +115,8 @@ test('locale defaults from hostname instead of the browser language', async () =
 })
 
 test('page chrome provides personal artifacts, hibernate sandbox, and logout actions without promo links', async () => {
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8')
+  const html = await readFile(new URL('../public/dsh.html', import.meta.url), 'utf8')
+  assert.match(html, /if \(window\.self !== window\.top\) return;/)
   assert.match(html, /dsh-makers-actions/)
   assert.match(html, /dsh-makers-chrome/)
   assert.match(html, /dsh-hibernate-dialog/)
@@ -189,4 +197,37 @@ test('generated API routes expose static files the Makers scanner accepts', asyn
   assert.match(route, /export async function onRequest/)
   assert.match(remoteRoute, /export async function onRequest/)
   assert.match(remoteRoute, /\.\.\/_proxy\.ts/)
+})
+
+test('top-bar shell mounts persistent DSH iframe alongside toolbox UI panels without native dialogs', async () => {
+  const [sourceShell, rootIndex, publicIndex, sharedJs] = await Promise.all([
+    readFile(new URL('../shell.html', import.meta.url), 'utf8'),
+    readFile(new URL('../index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/toolbox-ui/shared.js', import.meta.url), 'utf8'),
+  ])
+  assert.equal(rootIndex, sourceShell)
+  assert.equal(publicIndex, sourceShell)
+  assert.match(rootIndex, /\/dsh\.html/)
+  assert.match(rootIndex, /\/toolbox-ui\/sandbox\.html/)
+  assert.match(rootIndex, /\/toolbox-ui\/scrape\.html/)
+  assert.match(rootIndex, /\/toolbox-ui\/convert\.html/)
+  assert.match(rootIndex, /\/toolbox-ui\/zhuque\.html/)
+  assert.match(rootIndex, /产物仓库/)
+  assert.match(rootIndex, /休眠沙箱/)
+  assert.match(rootIndex, /退出登录/)
+  assert.doesNotMatch(rootIndex, /\b(?:alert|confirm)\s*\(/)
+  assert.doesNotMatch(sharedJs, /\b(?:alert|confirm)\s*\(/)
+
+  const uiChecks = [
+    ['sandbox.html', /\/toolbox\/sandbox/],
+    ['scrape.html', /\/toolbox\/scrape/],
+    ['convert.html', /\/toolbox\/convert/],
+    ['zhuque.html', /\/toolbox\/zhuque/],
+  ] as const
+  for (const [file, endpointRe] of uiChecks) {
+    const content = await readFile(new URL(`../public/toolbox-ui/${file}`, import.meta.url), 'utf8')
+    assert.match(content, endpointRe)
+    assert.doesNotMatch(content, /\b(?:alert|confirm)\s*\(/)
+  }
 })

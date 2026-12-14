@@ -506,12 +506,13 @@ test('publishWorkspaceArtifacts supports presigned URL upload, redacts errors, e
 })
 
 test('fixed cross-device workspace conversation id is wired into prepared HTML and build script', async () => {
-  const [rootHtml, publicHtml, prepScript] = await Promise.all([
+  const [rootHtml, publicHtml, publicDshHtml, prepScript] = await Promise.all([
     readFile(new URL('../index.html', import.meta.url), 'utf8'),
     readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/dsh.html', import.meta.url), 'utf8'),
     readFile(new URL('../scripts/prepare-dsh-web.mjs', import.meta.url), 'utf8'),
   ])
-  for (const content of [rootHtml, publicHtml, prepScript]) {
+  for (const content of [rootHtml, publicHtml, publicDshHtml, prepScript]) {
     assert.match(content, /dsh-admin-workspace/)
     assert.doesNotMatch(content, /crypto\.randomUUID\(\)/)
   }

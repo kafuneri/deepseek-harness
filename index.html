@@ -1,296 +1,358 @@
 <!doctype html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="utf-8" /><style>
-.dsh-makers-tip[data-tip]{position:relative;display:inline-flex;max-width:100%;vertical-align:middle;cursor:not-allowed}
-.dsh-makers-tip[data-tip]>:disabled{pointer-events:none}
-.dsh-makers-locked{opacity:.45;cursor:not-allowed}
-#dsh-makers-hover-tip{position:fixed;z-index:2147483647;pointer-events:none;background:var(--dsw-alias-label-primary,#1a1a1a);color:var(--dsw-alias-bg-layer-3,#fff);white-space:nowrap;border-radius:6px;padding:4px 8px;font-size:11px;line-height:17px;font-weight:400;max-width:min(320px,calc(100vw - 16px));box-shadow:0 4px 12px rgba(0,0,0,.18)}
-#dsh-makers-hover-tip[hidden]{display:none!important}
-</style><script>
-window.__DSH_BOOT__ = {"rev":"7d95c0cf99b7","entries":[{"id":"@deepseek-ai/dsh-api-gateway","url":"/plugins/@deepseek-ai/dsh-api-gateway/client.js?rev=cdcb59a584ac","rev":"cdcb59a584ac","inject":["@deepseek-ai/dsh-typert-registry","@deepseek-ai/dsh-client-connection"],"immediately":true},{"id":"@deepseek-ai/dsh-api-remotes","url":"/plugins/@deepseek-ai/dsh-api-remotes/client.js?rev=bcfb9edbb825","rev":"bcfb9edbb825","inject":["@deepseek-ai/dsh-api-gateway"],"immediately":true},{"id":"@deepseek-ai/dsh-client-connection","url":"/plugins/@deepseek-ai/dsh-client-connection/client.js?rev=8e2ea96f6eba","rev":"8e2ea96f6eba","inject":[],"immediately":true},{"id":"@deepseek-ai/dsh-client-locale","url":"/plugins/@deepseek-ai/dsh-client-locale/client.js?rev=64388660f485","rev":"64388660f485","inject":["@deepseek-ai/dsh-client-connection","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-settings","@deepseek-ai/dsh-api-remotes"],"immediately":true},{"id":"@deepseek-ai/dsh-client-modules","url":"/plugins/@deepseek-ai/dsh-client-modules/client.js?rev=48908e43ade0","rev":"48908e43ade0","inject":[],"immediately":true},{"id":"@deepseek-ai/dsh-client-runtime","url":"/plugins/@deepseek-ai/dsh-client-runtime/client.js?rev=c3303226b83b","rev":"c3303226b83b","inject":["@deepseek-ai/dsh-client-connection","@deepseek-ai/dsh-typert-registry","@deepseek-ai/dsh-api-remotes"],"immediately":true},{"id":"@deepseek-ai/dsh-client-ui-agent-preset","url":"/plugins/@deepseek-ai/dsh-client-ui-agent-preset/client.js?rev=4c5aee76b189","rev":"4c5aee76b189","inject":["@deepseek-ai/dsh-client-connection","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-conversation","@deepseek-ai/dsh-client-ui-settings","@deepseek-ai/dsh-api-remotes"]},{"id":"@deepseek-ai/dsh-client-ui-commands","url":"/plugins/@deepseek-ai/dsh-client-ui-commands/client.js?rev=1270e347eb54","rev":"1270e347eb54","inject":["@deepseek-ai/dsh-api-remotes","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-ui-input-trigger","@deepseek-ai/dsh-client-ui-conversation"]},{"id":"@deepseek-ai/dsh-client-ui-conversation","url":"/plugins/@deepseek-ai/dsh-client-ui-conversation/client.js?rev=506160553732","rev":"506160553732","inject":["@deepseek-ai/dsh-client-connection","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-settings","@deepseek-ai/dsh-api-remotes","@deepseek-ai/dsh-client-ui-layout"]},{"id":"@deepseek-ai/dsh-client-ui-deliverables","url":"/plugins/@deepseek-ai/dsh-client-ui-deliverables/client.js?rev=cdc1db73caa3","rev":"cdc1db73caa3","inject":["@deepseek-ai/dsh-client-connection","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-conversation"]},{"id":"@deepseek-ai/dsh-client-ui-directory-picker-native","url":"/plugins/@deepseek-ai/dsh-client-ui-directory-picker-native/client.js?rev=5eacf9770d3e","rev":"5eacf9770d3e","inject":["@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-workspace"]},{"id":"@deepseek-ai/dsh-client-ui-goal","url":"/plugins/@deepseek-ai/dsh-client-ui-goal/client.js?rev=9fbdab0a940d","rev":"9fbdab0a940d","inject":["@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-api-remotes","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-ui-conversation"]},{"id":"@deepseek-ai/dsh-client-ui-input-trigger","url":"/plugins/@deepseek-ai/dsh-client-ui-input-trigger/client.js?rev=6a8392daa51e","rev":"6a8392daa51e","inject":["@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-locale"]},{"id":"@deepseek-ai/dsh-client-ui-jobs","url":"/plugins/@deepseek-ai/dsh-client-ui-jobs/client.js?rev=8a3ae4417b51","rev":"8a3ae4417b51","inject":["@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-conversation","@deepseek-ai/dsh-client-ui-primitives"]},{"id":"@deepseek-ai/dsh-client-ui-layout","url":"/plugins/@deepseek-ai/dsh-client-ui-layout/client.js?rev=8807ee56f56f","rev":"8807ee56f56f","inject":["@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-theme"]},{"id":"@deepseek-ai/dsh-client-ui-message-feedback","url":"/plugins/@deepseek-ai/dsh-client-ui-message-feedback/client.js?rev=b71af11b9629","rev":"b71af11b9629","inject":["@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-api-remotes","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-ui-conversation"]},{"id":"@deepseek-ai/dsh-client-ui-model-selection","url":"/plugins/@deepseek-ai/dsh-client-ui-model-selection/client.js?rev=1735eec16556","rev":"1735eec16556","inject":["@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-commands","@deepseek-ai/dsh-api-remotes"]},{"id":"@deepseek-ai/dsh-client-ui-permission-presets","url":"/plugins/@deepseek-ai/dsh-client-ui-permission-presets/client.js?rev=29cf8f5ab25f","rev":"29cf8f5ab25f","inject":["@deepseek-ai/dsh-client-connection","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-commands","@deepseek-ai/dsh-api-remotes","@deepseek-ai/dsh-client-ui-settings"]},{"id":"@deepseek-ai/dsh-client-ui-plan","url":"/plugins/@deepseek-ai/dsh-client-ui-plan/client.js?rev=814d7c319382","rev":"814d7c319382","inject":["@deepseek-ai/dsh-api-remotes","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-ui-conversation"]},{"id":"@deepseek-ai/dsh-client-ui-settings","url":"/plugins/@deepseek-ai/dsh-client-ui-settings/client.js?rev=0995b95e08aa","rev":"0995b95e08aa","inject":["@deepseek-ai/dsh-client-connection","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-api-remotes"]},{"id":"@deepseek-ai/dsh-client-ui-settings-general","url":"/plugins/@deepseek-ai/dsh-client-ui-settings-general/client.js?rev=ffd5b564493b","rev":"ffd5b564493b","inject":["@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-settings","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-connection","@deepseek-ai/dsh-api-remotes","@deepseek-ai/dsh-client-ui-sidebar"]},{"id":"@deepseek-ai/dsh-client-ui-settings-models","url":"/plugins/@deepseek-ai/dsh-client-ui-settings-models/client.js?rev=da94c2831e66","rev":"da94c2831e66","inject":["@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-settings","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-api-remotes"]},{"id":"@deepseek-ai/dsh-client-ui-settings-plugin-inventory","url":"/plugins/@deepseek-ai/dsh-client-ui-settings-plugin-inventory/client.js?rev=e5e5db1fdbb0","rev":"e5e5db1fdbb0","inject":["@deepseek-ai/dsh-api-remotes","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-settings","@deepseek-ai/dsh-client-locale"]},{"id":"@deepseek-ai/dsh-client-ui-settings-plugins","url":"/plugins/@deepseek-ai/dsh-client-ui-settings-plugins/client.js?rev=b8886bcccc1a","rev":"b8886bcccc1a","inject":["@deepseek-ai/dsh-client-connection","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-settings","@deepseek-ai/dsh-api-remotes"]},{"id":"@deepseek-ai/dsh-client-ui-sidebar","url":"/plugins/@deepseek-ai/dsh-client-ui-sidebar/client.js?rev=b8f03724988d","rev":"b8f03724988d","inject":["@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-layout","@deepseek-ai/dsh-client-locale"]},{"id":"@deepseek-ai/dsh-client-ui-skill","url":"/plugins/@deepseek-ai/dsh-client-ui-skill/client.js?rev=ae2c4c8bb023","rev":"ae2c4c8bb023","inject":["@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-ui-tool","@deepseek-ai/dsh-client-ui-input-trigger","@deepseek-ai/dsh-api-remotes"]},{"id":"@deepseek-ai/dsh-client-ui-subagent","url":"/plugins/@deepseek-ai/dsh-client-ui-subagent/client.js?rev=4f840be262cb","rev":"4f840be262cb","inject":["@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-conversation","@deepseek-ai/dsh-client-ui-primitives","@deepseek-ai/dsh-client-ui-input-trigger"]},{"id":"@deepseek-ai/dsh-client-ui-theme","url":"/plugins/@deepseek-ai/dsh-client-ui-theme/client.js?rev=240449265bbc","rev":"240449265bbc","inject":["@deepseek-ai/dsh-client-connection","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-ui-settings","@deepseek-ai/dsh-api-remotes"],"immediately":true},{"id":"@deepseek-ai/dsh-client-ui-tool","url":"/plugins/@deepseek-ai/dsh-client-ui-tool/client.js?rev=854069ecfd30","rev":"854069ecfd30","inject":["@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-ui-conversation"]},{"id":"@deepseek-ai/dsh-client-ui-trajectory","url":"/plugins/@deepseek-ai/dsh-client-ui-trajectory/client.js?rev=f46b23483530","rev":"f46b23483530","inject":["@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-conversation"]},{"id":"@deepseek-ai/dsh-client-ui-user-questions","url":"/plugins/@deepseek-ai/dsh-client-ui-user-questions/client.js?rev=d497c77f1a0e","rev":"d497c77f1a0e","inject":["@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-ui-conversation"]},{"id":"@deepseek-ai/dsh-client-ui-workflow-run","url":"/plugins/@deepseek-ai/dsh-client-ui-workflow-run/client.js?rev=c8efd1f79632","rev":"c8efd1f79632","inject":["@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-conversation"]},{"id":"@deepseek-ai/dsh-client-ui-workspace","url":"/plugins/@deepseek-ai/dsh-client-ui-workspace/client.js?rev=d647145f6243","rev":"d647145f6243","inject":["@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-conversation","@deepseek-ai/dsh-client-ui-sidebar"]},{"id":"@deepseek-ai/dsh-session-log-export","url":"/plugins/@deepseek-ai/dsh-session-log-export/client.js?rev=7c27787733da","rev":"7c27787733da","inject":["@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-runtime","@deepseek-ai/dsh-client-ui-commands","@deepseek-ai/dsh-client-ui-conversation"]},{"id":"@deepseek-ai/dsh-typert-registry","url":"/plugins/@deepseek-ai/dsh-typert-registry/client.js?rev=e316e02b09bd","rev":"e316e02b09bd","inject":[],"immediately":true}]};
-(() => {
-  const key = 'dsh-makers-web-conversation-id';
-  const conversationId = 'dsh-admin-workspace';
-  try {
-    localStorage.setItem(key, conversationId);
-  } catch {
-    // Ignore storage access restrictions.
-  }
-  window.__DSH_MAKERS_CONVERSATION_ID__ = conversationId;
-  const nativeFetch = window.fetch.bind(window);
-  window.fetch = (input, init = {}) => {
-    const target = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.href);
-    if (target.origin !== location.origin || (!target.pathname.startsWith('/api') && !target.pathname.startsWith('/rpc') && target.pathname !== '/stop')) {
-      return nativeFetch(input, init);
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EdgeOne Makers 个人全能工作台</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bar-bg: #ffffff;
+      --bar-border: #e5e7eb;
+      --text: #181c25;
+      --muted: #64748b;
+      --hover: #f1f5f9;
+      --accent: #3b63f6;
+      --accent-soft: rgba(59, 99, 246, 0.12);
+      --danger: #dc2626;
+      --card: #ffffff;
+      --card-footer: #f8fafc;
     }
-    const headers = new Headers(input instanceof Request ? input.headers : init.headers);
-    headers.set('makers-conversation-id', conversationId);
-    if (input instanceof Request) return nativeFetch(new Request(input, { ...init, headers }));
-    return nativeFetch(input, { ...init, headers });
-  };
-})();
-(() => {
-  const id = 'dsh-makers-hover-tip';
-  const hostOf = (node) => {
-    if (!(node instanceof Element)) return null;
-    const tip = (el) => el && el.getAttribute('data-tip') ? el : null;
-    const from = (el) => el ? tip(el) || tip(el.querySelector('[data-tip]')) : null;
-    return tip(node.closest('[data-tip]'))
-      || from(node.closest('[role="menuitem"]'))
-      || from([...node.children].find((child) => child.getAttribute('role') === 'menuitem'));
-  };
-  const bubble = () => {
-    let el = document.getElementById(id);
-    if (el) return el;
-    el = document.createElement('div');
-    el.id = id;
-    el.setAttribute('role', 'tooltip');
-    el.hidden = true;
-    document.body.appendChild(el);
-    return el;
-  };
-  const hide = () => {
-    const el = document.getElementById(id);
-    if (el) el.hidden = true;
-  };
-  const show = (host) => {
-    const text = host.getAttribute('data-tip');
-    if (!text) return hide();
-    const el = bubble();
-    el.textContent = text;
-    el.hidden = false;
-    const r = host.closest('[role="menuitem"]')?.getBoundingClientRect() ?? host.getBoundingClientRect();
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
-    let left = r.left + r.width / 2 - w / 2;
-    left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
-    let top = r.top - h - 8;
-    if (top < 8) top = r.bottom + 8;
-    el.style.left = left + 'px';
-    el.style.top = top + 'px';
-  };
-  document.addEventListener('pointerover', (event) => {
-    const host = hostOf(event.target);
-    if (host) show(host);
-    else hide();
-  });
-  document.addEventListener('pointerdown', hide);
-  window.addEventListener('scroll', hide, true);
-})();
-</script>
-<!-- dsh-makers-actions -->
-<style>
-[class*="_centerCol"]{position:relative;container:dsh-center / inline-size}
-[class*="_titleRow"]{position:relative}
-[class*="_composerHero"]{z-index:5}
-#dsh-makers-chrome{position:absolute;top:0;right:0;left:0;z-index:0;display:flex;align-items:center;justify-content:flex-end;box-sizing:border-box;height:50px;padding:8px 16px;pointer-events:none}
-#dsh-makers-chrome>*{pointer-events:auto}
-#dsh-makers-actions{position:relative;z-index:0;display:flex;align-items:center;gap:2px;margin:0;padding:0;border:none;background:transparent;font-family:inherit;flex:none}
-#dsh-makers-actions[data-docked=true]{position:static}
-#dsh-makers-actions a,#dsh-makers-actions button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border:none;border-radius:8px;color:var(--dsw-alias-label-secondary,#57606a);background:transparent;text-decoration:none;font:inherit;font-size:13.5px;font-weight:500;line-height:20px;white-space:nowrap;cursor:pointer;transition:background .16s,color .16s}
-#dsh-makers-actions a:hover,#dsh-makers-actions button:hover{background:var(--dsw-alias-interactive-bg-hover,#f2f4f7);color:var(--dsw-alias-label-primary,#1f2328)}
-#dsh-makers-actions a:focus-visible,#dsh-makers-actions button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#3964fe);outline-offset:1px}
-#dsh-makers-actions svg{flex:none}
-#dsh-makers-actions[data-compact=true] .dsh-makers-action-label{display:none}
-#dsh-makers-actions[data-compact=true] a,#dsh-makers-actions[data-compact=true] button{padding:0 8px}
-#dsh-hibernate-dialog{position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;padding:20px}
-#dsh-hibernate-dialog[hidden]{display:none!important}
-#dsh-hibernate-dialog .dsh-hibernate-overlay{position:absolute;inset:0;background:rgba(15,17,23,.44);backdrop-filter:blur(2px)}
-#dsh-hibernate-dialog .dsh-hibernate-card{position:relative;z-index:1;width:min(460px,calc(100vw - 40px));overflow:hidden;border-radius:16px;border:1px solid var(--dsw-alias-border-l2,#e8eaee);background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 26px 70px rgba(17,18,22,.3);font-family:inherit}
-#dsh-hibernate-dialog .dsh-hibernate-body{padding:22px 24px 18px}
-#dsh-hibernate-dialog h2{margin:0 0 8px;color:var(--dsw-alias-label-primary,#17181c);font-size:18px;font-weight:700;line-height:1.35}
-#dsh-hibernate-dialog p{margin:0;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:13.5px;line-height:1.65}
-#dsh-hibernate-dialog .dsh-hibernate-err{margin:10px 0 0;color:var(--dsw-alias-state-error-primary,#dc2626);font-size:13px;line-height:1.5}
-#dsh-hibernate-dialog .dsh-hibernate-err[hidden]{display:none!important}
-#dsh-hibernate-dialog .dsh-hibernate-footer{display:flex;align-items:center;justify-content:flex-end;gap:10px;box-sizing:border-box;padding:14px 24px;border-top:1px solid var(--dsw-alias-border-l2,#e8eaee);background:var(--dsw-alias-bg-module-platform,#fafbfc)}
-#dsh-hibernate-dialog .dsh-hibernate-footer button{display:inline-flex;align-items:center;justify-content:center;height:36px;padding:0 16px;border-radius:9px;font:inherit;font-size:13.5px;font-weight:500;cursor:pointer}
-#dsh-hibernate-dialog .dsh-hibernate-footer button:disabled{opacity:.6;cursor:wait}
-#dsh-hibernate-dialog .dsh-hibernate-cancel{border:1px solid var(--dsw-alias-border-l2,#d6dae1);background:transparent;color:var(--dsw-alias-label-primary,#17181c)}
-#dsh-hibernate-dialog .dsh-hibernate-cancel:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,#f2f4f7)}
-#dsh-hibernate-dialog .dsh-hibernate-confirm{border:none;background:var(--dsw-alias-brand-primary,#3b63f6);color:#fff;font-weight:600}
-#dsh-hibernate-dialog .dsh-hibernate-confirm:hover:not(:disabled){opacity:.92}
-@container dsh-center (max-width:880px){#dsh-makers-actions .dsh-makers-action-label{display:none}#dsh-makers-actions a,#dsh-makers-actions button{padding:0 8px}}
-</style><script>
-(() => {
-  const intl = location.hostname.endsWith(".edgeone.dev");
-  document.documentElement.lang = intl ? "en" : "zh-CN";
-  const copy = {
-    zh: { artifacts: "产物仓库", sleep: "休眠沙箱", logout: "退出登录", title: "保存并休眠云端沙箱", body: "将立即把当前对话与设置同步到 EdgeOne Blob（dsh-storage），关闭 Agent 会话并销毁运行中的云端沙箱，避免空闲挂起消耗免费额度。确认后会进入休眠页（断开长连接），下次点击唤醒即可恢复。", cancel: "取消", confirm: "保存并休眠", busy: "正在保存并休眠…", fail: "休眠失败：" },
-    en: { artifacts: "Artifacts", sleep: "Sleep", logout: "Logout", title: "Save & Hibernate Sandbox", body: "Flushes your current conversations and settings to EdgeOne Blob (dsh-storage), stops the Agent sidecar, and kills the cloud sandbox immediately to save free quota. Redirects to the sleep page so SSE connections stay closed until you wake it.", cancel: "Cancel", confirm: "Save & Sleep", busy: "Saving & sleeping…", fail: "Failed to hibernate: " }
-  };
-  const localeOf = () => {
-    const lang = (document.documentElement.lang || "").toLowerCase();
-    if (lang.startsWith("en")) return "en";
-    if (lang.startsWith("zh")) return "zh";
-    return intl ? "en" : "zh";
-  };
-  const artifactsIcon = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>';
-  const sleepIcon = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
-  const logoutIcon = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>';
-  const mount = () => {
-    if (document.getElementById("dsh-makers-actions")) return;
-    const nav = document.createElement("nav");
-    nav.id = "dsh-makers-actions";
-    nav.setAttribute("aria-label", "Workspace Utilities");
-    nav.dataset.docked = "false";
-    const artifacts = document.createElement("a");
-    artifacts.href = "/artifacts/";
-    artifacts.target = "_blank";
-    artifacts.rel = "noopener noreferrer";
-    artifacts.innerHTML = artifactsIcon + '<span class="dsh-makers-action-label"></span>';
-    const sleep = document.createElement("button");
-    sleep.type = "button";
-    sleep.dataset.action = "hibernate";
-    sleep.innerHTML = sleepIcon + '<span class="dsh-makers-action-label"></span>';
-    const logout = document.createElement("a");
-    logout.href = "/_auth/logout";
-    logout.innerHTML = logoutIcon + '<span class="dsh-makers-action-label"></span>';
-    nav.append(artifacts, sleep, logout);
-    const chrome = document.createElement("div");
-    chrome.id = "dsh-makers-chrome";
-    const dialog = document.createElement("div");
-    dialog.id = "dsh-hibernate-dialog";
-    dialog.hidden = true;
-    dialog.innerHTML = '<div class="dsh-hibernate-overlay" data-close="true"></div><div class="dsh-hibernate-card" role="dialog" aria-modal="true" aria-labelledby="dsh-hibernate-title"><div class="dsh-hibernate-body"><h2 id="dsh-hibernate-title"></h2><p></p><div id="dsh-hibernate-err" class="dsh-hibernate-err" hidden></div></div><div class="dsh-hibernate-footer"><button type="button" class="dsh-hibernate-cancel" data-close="true"></button><button type="button" class="dsh-hibernate-confirm"></button></div></div>';
-    const centerCol = () => document.querySelector("[class*=\"_centerCol\"]");
-    const titleRow = () => document.querySelector("[class*=\"_titleRow\"]");
-    const headerOf = (row) => row?.closest("header") || row?.parentElement || null;
-    const headerVisible = (header) => {
-      if (!header) return false;
-      if ([...header.classList].some((name) => name.includes("headerHidden"))) return false;
-      const style = getComputedStyle(header);
-      return style.display !== "none" && style.visibility !== "hidden";
-    };
-    let adopting = false;
-    let layoutRaf = 0;
-    const layout = () => {
-      if (!nav.isConnected) return;
-      document.documentElement.style.setProperty("--dsh-makers-actions-width", Math.ceil(nav.getBoundingClientRect().width) + 12 + "px");
-    };
-    const scheduleLayout = () => {
-      if (layoutRaf) return;
-      layoutRaf = requestAnimationFrame(() => {
-        layoutRaf = 0;
-        layout();
-      });
-    };
-    const adopt = () => {
-      if (adopting) return;
-      adopting = true;
-      try {
-        const host = centerCol();
-        if (!host) return;
-        const row = titleRow();
-        const header = headerOf(row);
-        const utilities = header?.querySelector("[class*=\"_headerUtilities\"]");
-        if (headerVisible(header) && utilities) {
-          if (nav.parentElement !== utilities) utilities.append(nav);
-          chrome.remove();
-          nav.dataset.docked = "true";
-        } else {
-          if (chrome.parentElement !== host) host.append(chrome);
-          if (nav.parentElement !== chrome) chrome.append(nav);
-          nav.dataset.docked = "false";
-        }
-        if (ro) {
-          ro.observe(nav);
-          ro.observe(host);
-          if (row) ro.observe(row);
-        }
-        scheduleLayout();
-      } finally {
-        adopting = false;
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bar-bg: #131720;
+        --bar-border: #262c38;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --hover: #1e2430;
+        --accent: #587bff;
+        --accent-soft: rgba(88, 123, 255, 0.16);
+        --danger: #f87171;
+        --card: #161b22;
+        --card-footer: #1c222b;
       }
-    };
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleLayout);
-    const applyCopy = () => {
-      const t = copy[localeOf()];
-      artifacts.title = t.artifacts;
-      artifacts.querySelector(".dsh-makers-action-label").textContent = t.artifacts;
-      sleep.title = t.sleep;
-      sleep.querySelector(".dsh-makers-action-label").textContent = t.sleep;
-      logout.title = t.logout;
-      logout.querySelector(".dsh-makers-action-label").textContent = t.logout;
-      dialog.querySelector("#dsh-hibernate-title").textContent = t.title;
-      dialog.querySelector(".dsh-hibernate-body p").textContent = t.body;
-      dialog.querySelector(".dsh-hibernate-cancel").textContent = t.cancel;
-      if (!busy) dialog.querySelector(".dsh-hibernate-confirm").textContent = t.confirm;
-    };
-    let busy = false;
-    const cancelBtn = dialog.querySelector(".dsh-hibernate-cancel");
-    const confirmBtn = dialog.querySelector(".dsh-hibernate-confirm");
-    const errEl = dialog.querySelector("#dsh-hibernate-err");
-    const close = () => {
-      if (busy) return;
-      dialog.hidden = true;
-      errEl.hidden = true;
-      errEl.textContent = "";
-      sleep.focus();
-    };
-    const open = () => {
-      errEl.hidden = true;
-      errEl.textContent = "";
-      dialog.hidden = false;
-      confirmBtn.focus();
-    };
-    sleep.addEventListener("click", open);
-    dialog.addEventListener("click", (event) => {
-      if (event.target.closest("[data-close]")) close();
-    });
-    confirmBtn.addEventListener("click", async () => {
-      if (busy) return;
-      const t = copy[localeOf()];
-      busy = true;
-      cancelBtn.disabled = true;
-      confirmBtn.disabled = true;
-      confirmBtn.textContent = t.busy;
-      errEl.hidden = true;
-      try {
-        const convId = window.__DSH_MAKERS_CONVERSATION_ID__ || "dsh-admin-workspace";
-        const res = await fetch("/stop", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json", "makers-conversation-id": convId },
-          body: JSON.stringify({ conversation_id: convId, kill_sandbox: true })
+    }
+    :root[data-theme="dark"] {
+      --bar-bg: #131720;
+      --bar-border: #262c38;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --hover: #1e2430;
+      --accent: #587bff;
+      --accent-soft: rgba(88, 123, 255, 0.16);
+      --danger: #f87171;
+      --card: #161b22;
+      --card-footer: #1c222b;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bar-bg);
+      color: var(--text);
+    }
+    .shell-bar {
+      height: 42px;
+      padding: 0 10px;
+      border-bottom: 1px solid var(--bar-border);
+      background: var(--bar-bg);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .shell-nav {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .shell-nav::-webkit-scrollbar { display: none; }
+    .shell-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 11px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background .15s, color .15s;
+    }
+    .shell-tab:hover { background: var(--hover); color: var(--text); }
+    .shell-tab.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .shell-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex: none;
+    }
+    .shell-action {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 9px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      text-decoration: none;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background .15s, color .15s;
+    }
+    .shell-action:hover { background: var(--hover); color: var(--text); }
+    @media (max-width: 820px) {
+      .shell-action .act-lbl { display: none; }
+      .shell-tab { padding: 0 9px; font-size: 12.5px; }
+    }
+    .shell-panes {
+      position: relative;
+      width: 100%;
+      height: calc(100vh - 42px);
+    }
+    .shell-pane {
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: none;
+    }
+    .shell-pane.active { display: block; }
+    #shell-hibernate-dialog {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    #shell-hibernate-dialog[hidden] { display: none !important; }
+    .hib-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 17, 23, .46);
+      backdrop-filter: blur(2px);
+    }
+    .hib-card {
+      position: relative;
+      z-index: 1;
+      width: min(460px, 100%);
+      border-radius: 14px;
+      border: 1px solid var(--bar-border);
+      background: var(--card);
+      overflow: hidden;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, .28);
+    }
+    .hib-body { padding: 20px 22px 16px; }
+    .hib-body h2 { margin: 0 0 8px; font-size: 17px; }
+    .hib-body p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+    .hib-err { margin: 10px 0 0; color: var(--danger); font-size: 13px; }
+    .hib-err[hidden] { display: none !important; }
+    .hib-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 12px 22px;
+      border-top: 1px solid var(--bar-border);
+      background: var(--card-footer);
+    }
+    .hib-footer button {
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 8px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .hib-footer button:disabled { opacity: .6; cursor: wait; }
+    .hib-cancel { border: 1px solid var(--bar-border); background: transparent; color: var(--text); }
+    .hib-confirm { border: none; background: var(--accent); color: #fff; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header class="shell-bar">
+    <nav class="shell-nav" aria-label="Workspace Navigation">
+      <button class="shell-tab active" type="button" data-pane="dsh">DSH 对话</button>
+      <button class="shell-tab" type="button" data-pane="sandbox">脏活沙箱</button>
+      <button class="shell-tab" type="button" data-pane="scrape">网页抓取</button>
+      <button class="shell-tab" type="button" data-pane="convert">文件转换</button>
+      <button class="shell-tab" type="button" data-pane="zhuque">朱雀检测</button>
+    </nav>
+    <div class="shell-actions">
+      <button class="shell-action" type="button" id="theme-btn" title="切换亮/暗主题">主题</button>
+      <a class="shell-action" href="/artifacts/" target="_blank" rel="noopener noreferrer" title="产物仓库">
+        <span>产物仓库</span>
+      </a>
+      <button class="shell-action" type="button" id="hibernate-btn" title="保存对话并销毁云端沙箱">
+        <span class="act-lbl">休眠沙箱</span><span aria-hidden="true">⏾</span>
+      </button>
+      <a class="shell-action" href="/_auth/logout" title="退出登录">
+        <span class="act-lbl">退出登录</span><span aria-hidden="true">↪</span>
+      </a>
+    </div>
+  </header>
+
+  <main class="shell-panes">
+    <iframe id="pane-dsh" class="shell-pane active" src="/dsh.html" title="DeepSeek Harness"></iframe>
+    <iframe id="pane-sandbox" class="shell-pane" data-src="/toolbox-ui/sandbox.html" title="脏活沙箱"></iframe>
+    <iframe id="pane-scrape" class="shell-pane" data-src="/toolbox-ui/scrape.html" title="网页抓取"></iframe>
+    <iframe id="pane-convert" class="shell-pane" data-src="/toolbox-ui/convert.html" title="文件转换"></iframe>
+    <iframe id="pane-zhuque" class="shell-pane" data-src="/toolbox-ui/zhuque.html" title="朱雀检测"></iframe>
+  </main>
+
+  <div id="shell-hibernate-dialog" hidden>
+    <div class="hib-overlay" data-close="true"></div>
+    <div class="hib-card" role="dialog" aria-modal="true" aria-labelledby="hib-title">
+      <div class="hib-body">
+        <h2 id="hib-title">保存并休眠云端沙箱</h2>
+        <p>将立即把当前 DSH 对话与设置同步到 EdgeOne Blob（dsh-storage），关闭 Agent 会话并销毁运行中的云端沙箱，避免空闲挂起消耗免费额度。确认后会进入休眠页（断开长连接），随时可一键唤醒。</p>
+        <div id="hib-err" class="hib-err" hidden></div>
+      </div>
+      <div class="hib-footer">
+        <button type="button" class="hib-cancel" data-close="true">取消</button>
+        <button type="button" class="hib-confirm">保存并休眠</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const VALID_PANES = new Set(['dsh', 'sandbox', 'scrape', 'convert', 'zhuque']);
+      const tabs = document.querySelectorAll('.shell-tab');
+      const panes = document.querySelectorAll('.shell-pane');
+
+      const activatePane = (name, pushHash = true) => {
+        const target = VALID_PANES.has(name) ? name : 'dsh';
+        tabs.forEach((btn) => btn.classList.toggle('active', btn.dataset.pane === target));
+        panes.forEach((frame) => {
+          const isMatch = frame.id === `pane-${target}`;
+          frame.classList.toggle('active', isMatch);
+          if (isMatch && !frame.getAttribute('src') && frame.dataset.src) {
+            frame.setAttribute('src', frame.dataset.src);
+          }
         });
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        location.replace("/_auth/hibernated");
-      } catch (err) {
-        busy = false;
-        cancelBtn.disabled = false;
-        confirmBtn.disabled = false;
-        confirmBtn.textContent = t.confirm;
-        errEl.textContent = t.fail + (err instanceof Error ? err.message : String(err));
-        errEl.hidden = false;
+        if (pushHash && location.hash !== `#${target}`) {
+          history.replaceState(null, '', `#${target}`);
+        }
+      };
+
+      tabs.forEach((btn) => {
+        btn.addEventListener('click', () => activatePane(btn.dataset.pane, true));
+      });
+      window.addEventListener('hashchange', () => {
+        activatePane(location.hash.replace(/^#/, ''), false);
+      });
+      if (location.hash) {
+        activatePane(location.hash.replace(/^#/, ''), false);
       }
-    });
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !dialog.hidden) close();
-    });
-    applyCopy();
-    new MutationObserver(applyCopy).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
-    document.body.append(dialog);
-    adopt();
-    const observer = new MutationObserver(adopt);
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
-    window.addEventListener("resize", scheduleLayout);
-  };
-  if (document.body) mount();
-  else document.addEventListener("DOMContentLoaded", mount);
-})();
-</script>
-<!-- /dsh-makers-actions -->
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>DeepSeek Harness</title>
-    <script type="module" crossorigin src="/assets/index-Dqw48FrP.js"></script>
-    <link rel="modulepreload" crossorigin href="/assets/vendor-Cjbwl5VI.js">
-    <link rel="stylesheet" crossorigin href="/assets/vendor-CjyC-hUb.css">
-    <link rel="stylesheet" crossorigin href="/assets/index-CSGf6Qzd.css">
-  </head>
-  <body>
-    <div id="root"></div>
-  </body>
+
+      const applyTheme = (theme) => {
+        if (theme === 'dark' || theme === 'light') {
+          document.documentElement.setAttribute('data-theme', theme);
+        } else {
+          document.documentElement.removeAttribute('data-theme');
+        }
+        for (const frame of panes) {
+          try {
+            const doc = frame.contentDocument;
+            if (!doc) continue;
+            if (theme === 'dark' || theme === 'light') doc.documentElement.setAttribute('data-theme', theme);
+            else doc.documentElement.removeAttribute('data-theme');
+          } catch {
+            // Ignore cross-origin / unmounted frame
+          }
+        }
+      };
+
+      try {
+        applyTheme(localStorage.getItem('wb-theme'));
+      } catch {
+        // Ignore storage error
+      }
+
+      document.getElementById('theme-btn').addEventListener('click', () => {
+        const cur = document.documentElement.getAttribute('data-theme')
+          || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        const next = cur === 'dark' ? 'light' : 'dark';
+        try { localStorage.setItem('wb-theme', next); } catch {}
+        applyTheme(next);
+      });
+
+      const dialog = document.getElementById('shell-hibernate-dialog');
+      const hibBtn = document.getElementById('hibernate-btn');
+      const cancelBtn = dialog.querySelector('.hib-cancel');
+      const confirmBtn = dialog.querySelector('.hib-confirm');
+      const errEl = document.getElementById('hib-err');
+      let busy = false;
+
+      const close = () => {
+        if (busy) return;
+        dialog.hidden = true;
+        errEl.hidden = true;
+        errEl.textContent = '';
+        hibBtn.focus();
+      };
+
+      hibBtn.addEventListener('click', () => {
+        errEl.hidden = true;
+        errEl.textContent = '';
+        dialog.hidden = false;
+        confirmBtn.focus();
+      });
+
+      dialog.addEventListener('click', (e) => {
+        if (e.target.closest('[data-close]')) close();
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !dialog.hidden) close();
+      });
+
+      confirmBtn.addEventListener('click', async () => {
+        if (busy) return;
+        busy = true;
+        cancelBtn.disabled = true;
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = '正在保存并休眠…';
+        errEl.hidden = true;
+        try {
+          const convId = 'dsh-admin-workspace';
+          const res = await fetch('/stop', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              'makers-conversation-id': convId,
+            },
+            body: JSON.stringify({ conversation_id: convId, kill_sandbox: true }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          location.replace('/_auth/hibernated');
+        } catch (err) {
+          busy = false;
+          cancelBtn.disabled = false;
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = '保存并休眠';
+          errEl.textContent = `休眠失败：${err instanceof Error ? err.message : String(err)}`;
+          errEl.hidden = false;
+        }
+      });
+    })();
+  </script>
+</body>
 </html>

@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EdgeOne Makers 个人全能工作台</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bar-bg: #ffffff;
+      --bar-border: #e5e7eb;
+      --text: #181c25;
+      --muted: #64748b;
+      --hover: #f1f5f9;
+      --accent: #3b63f6;
+      --accent-soft: rgba(59, 99, 246, 0.12);
+      --danger: #dc2626;
+      --card: #ffffff;
+      --card-footer: #f8fafc;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bar-bg: #131720;
+        --bar-border: #262c38;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --hover: #1e2430;
+        --accent: #587bff;
+        --accent-soft: rgba(88, 123, 255, 0.16);
+        --danger: #f87171;
+        --card: #161b22;
+        --card-footer: #1c222b;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bar-bg: #131720;
+      --bar-border: #262c38;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --hover: #1e2430;
+      --accent: #587bff;
+      --accent-soft: rgba(88, 123, 255, 0.16);
+      --danger: #f87171;
+      --card: #161b22;
+      --card-footer: #1c222b;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bar-bg);
+      color: var(--text);
+    }
+    .shell-bar {
+      height: 42px;
+      padding: 0 10px;
+      border-bottom: 1px solid var(--bar-border);
+      background: var(--bar-bg);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .shell-nav {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .shell-nav::-webkit-scrollbar { display: none; }
+    .shell-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 11px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background .15s, color .15s;
+    }
+    .shell-tab:hover { background: var(--hover); color: var(--text); }
+    .shell-tab.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .shell-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex: none;
+    }
+    .shell-action {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 9px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      text-decoration: none;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background .15s, color .15s;
+    }
+    .shell-action:hover { background: var(--hover); color: var(--text); }
+    @media (max-width: 820px) {
+      .shell-action .act-lbl { display: none; }
+      .shell-tab { padding: 0 9px; font-size: 12.5px; }
+    }
+    .shell-panes {
+      position: relative;
+      width: 100%;
+      height: calc(100vh - 42px);
+    }
+    .shell-pane {
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: none;
+    }
+    .shell-pane.active { display: block; }
+    #shell-hibernate-dialog {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    #shell-hibernate-dialog[hidden] { display: none !important; }
+    .hib-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 17, 23, .46);
+      backdrop-filter: blur(2px);
+    }
+    .hib-card {
+      position: relative;
+      z-index: 1;
+      width: min(460px, 100%);
+      border-radius: 14px;
+      border: 1px solid var(--bar-border);
+      background: var(--card);
+      overflow: hidden;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, .28);
+    }
+    .hib-body { padding: 20px 22px 16px; }
+    .hib-body h2 { margin: 0 0 8px; font-size: 17px; }
+    .hib-body p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+    .hib-err { margin: 10px 0 0; color: var(--danger); font-size: 13px; }
+    .hib-err[hidden] { display: none !important; }
+    .hib-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 12px 22px;
+      border-top: 1px solid var(--bar-border);
+      background: var(--card-footer);
+    }
+    .hib-footer button {
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 8px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .hib-footer button:disabled { opacity: .6; cursor: wait; }
+    .hib-cancel { border: 1px solid var(--bar-border); background: transparent; color: var(--text); }
+    .hib-confirm { border: none; background: var(--accent); color: #fff; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header class="shell-bar">
+    <nav class="shell-nav" aria-label="Workspace Navigation">
+      <button class="shell-tab active" type="button" data-pane="dsh">DSH 对话</button>
+      <button class="shell-tab" type="button" data-pane="sandbox">脏活沙箱</button>
+      <button class="shell-tab" type="button" data-pane="scrape">网页抓取</button>
+      <button class="shell-tab" type="button" data-pane="convert">文件转换</button>
+      <button class="shell-tab" type="button" data-pane="zhuque">朱雀检测</button>
+    </nav>
+    <div class="shell-actions">
+      <button class="shell-action" type="button" id="theme-btn" title="切换亮/暗主题">主题</button>
+      <a class="shell-action" href="/artifacts/" target="_blank" rel="noopener noreferrer" title="产物仓库">
+        <span>产物仓库</span>
+      </a>
+      <button class="shell-action" type="button" id="hibernate-btn" title="保存对话并销毁云端沙箱">
+        <span class="act-lbl">休眠沙箱</span><span aria-hidden="true">⏾</span>
+      </button>
+      <a class="shell-action" href="/_auth/logout" title="退出登录">
+        <span class="act-lbl">退出登录</span><span aria-hidden="true">↪</span>
+      </a>
+    </div>
+  </header>
+
+  <main class="shell-panes">
+    <iframe id="pane-dsh" class="shell-pane active" src="/dsh.html" title="DeepSeek Harness"></iframe>
+    <iframe id="pane-sandbox" class="shell-pane" data-src="/toolbox-ui/sandbox.html" title="脏活沙箱"></iframe>
+    <iframe id="pane-scrape" class="shell-pane" data-src="/toolbox-ui/scrape.html" title="网页抓取"></iframe>
+    <iframe id="pane-convert" class="shell-pane" data-src="/toolbox-ui/convert.html" title="文件转换"></iframe>
+    <iframe id="pane-zhuque" class="shell-pane" data-src="/toolbox-ui/zhuque.html" title="朱雀检测"></iframe>
+  </main>
+
+  <div id="shell-hibernate-dialog" hidden>
+    <div class="hib-overlay" data-close="true"></div>
+    <div class="hib-card" role="dialog" aria-modal="true" aria-labelledby="hib-title">
+      <div class="hib-body">
+        <h2 id="hib-title">保存并休眠云端沙箱</h2>
+        <p>将立即把当前 DSH 对话与设置同步到 EdgeOne Blob（dsh-storage），关闭 Agent 会话并销毁运行中的云端沙箱，避免空闲挂起消耗免费额度。确认后会进入休眠页（断开长连接），随时可一键唤醒。</p>
+        <div id="hib-err" class="hib-err" hidden></div>
+      </div>
+      <div class="hib-footer">
+        <button type="button" class="hib-cancel" data-close="true">取消</button>
+        <button type="button" class="hib-confirm">保存并休眠</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const VALID_PANES = new Set(['dsh', 'sandbox', 'scrape', 'convert', 'zhuque']);
+      const tabs = document.querySelectorAll('.shell-tab');
+      const panes = document.querySelectorAll('.shell-pane');
+
+      const activatePane = (name, pushHash = true) => {
+        const target = VALID_PANES.has(name) ? name : 'dsh';
+        tabs.forEach((btn) => btn.classList.toggle('active', btn.dataset.pane === target));
+        panes.forEach((frame) => {
+          const isMatch = frame.id === `pane-${target}`;
+          frame.classList.toggle('active', isMatch);
+          if (isMatch && !frame.getAttribute('src') && frame.dataset.src) {
+            frame.setAttribute('src', frame.dataset.src);
+          }
+        });
+        if (pushHash && location.hash !== `#${target}`) {
+          history.replaceState(null, '', `#${target}`);
+        }
+      };
+
+      tabs.forEach((btn) => {
+        btn.addEventListener('click', () => activatePane(btn.dataset.pane, true));
+      });
+      window.addEventListener('hashchange', () => {
+        activatePane(location.hash.replace(/^#/, ''), false);
+      });
+      if (location.hash) {
+        activatePane(location.hash.replace(/^#/, ''), false);
+      }
+
+      const applyTheme = (theme) => {
+        if (theme === 'dark' || theme === 'light') {
+          document.documentElement.setAttribute('data-theme', theme);
+        } else {
+          document.documentElement.removeAttribute('data-theme');
+        }
+        for (const frame of panes) {
+          try {
+            const doc = frame.contentDocument;
+            if (!doc) continue;
+            if (theme === 'dark' || theme === 'light') doc.documentElement.setAttribute('data-theme', theme);
+            else doc.documentElement.removeAttribute('data-theme');
+          } catch {
+            // Ignore cross-origin / unmounted frame
+          }
+        }
+      };
+
+      try {
+        applyTheme(localStorage.getItem('wb-theme'));
+      } catch {
+        // Ignore storage error
+      }
+
+      document.getElementById('theme-btn').addEventListener('click', () => {
+        const cur = document.documentElement.getAttribute('data-theme')
+          || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        const next = cur === 'dark' ? 'light' : 'dark';
+        try { localStorage.setItem('wb-theme', next); } catch {}
+        applyTheme(next);
+      });
+
+      const dialog = document.getElementById('shell-hibernate-dialog');
+      const hibBtn = document.getElementById('hibernate-btn');
+      const cancelBtn = dialog.querySelector('.hib-cancel');
+      const confirmBtn = dialog.querySelector('.hib-confirm');
+      const errEl = document.getElementById('hib-err');
+      let busy = false;
+
+      const close = () => {
+        if (busy) return;
+        dialog.hidden = true;
+        errEl.hidden = true;
+        errEl.textContent = '';
+        hibBtn.focus();
+      };
+
+      hibBtn.addEventListener('click', () => {
+        errEl.hidden = true;
+        errEl.textContent = '';
+        dialog.hidden = false;
+        confirmBtn.focus();
+      });
+
+      dialog.addEventListener('click', (e) => {
+        if (e.target.closest('[data-close]')) close();
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !dialog.hidden) close();
+      });
+
+      confirmBtn.addEventListener('click', async () => {
+        if (busy) return;
+        busy = true;
+        cancelBtn.disabled = true;
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = '正在保存并休眠…';
+        errEl.hidden = true;
+        try {
+          const convId = 'dsh-admin-workspace';
+          const res = await fetch('/stop', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              'makers-conversation-id': convId,
+            },
+            body: JSON.stringify({ conversation_id: convId, kill_sandbox: true }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          location.replace('/_auth/hibernated');
+        } catch (err) {
+          busy = false;
+          cancelBtn.disabled = false;
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = '保存并休眠';
+          errEl.textContent = `休眠失败：${err instanceof Error ? err.message : String(err)}`;
+          errEl.hidden = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

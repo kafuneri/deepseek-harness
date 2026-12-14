@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1358,6 +1358,7 @@ export const makersActionsHead = [
   '  const sleepIcon = \'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>\';',
   '  const logoutIcon = \'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>\';',
   '  const mount = () => {',
+  '    if (window.self !== window.top) return;',
   '    if (document.getElementById("dsh-makers-actions")) return;',
   '    const nav = document.createElement("nav");',
   '    nav.id = "dsh-makers-actions";',
@@ -1620,7 +1621,14 @@ if (isMainModule()) {
   // before the overlay script's Chinese copy. Injecting before charset made first
   // paint mojibake until a reload remembered UTF-8.
   const html = shellHtml.replace(headWithCharset, `${headWithCharset}${makersBootstrap(graph)}`)
-  await writeFile(join(root, 'index.html'), html)
-  await writeFile(join(publicDir, 'index.html'), html)
-  console.log(`Prepared DSH Web with ${String(entries.length)} client plugins.`)
+  await writeFile(join(publicDir, 'dsh.html'), html)
+  const toolboxUiSrc = join(root, 'toolbox-ui')
+  if (existsSync(toolboxUiSrc)) {
+    await cp(toolboxUiSrc, join(publicDir, 'toolbox-ui'), { recursive: true })
+  }
+  const outerShellPath = join(root, 'shell.html')
+  const outerShellHtml = existsSync(outerShellPath) ? await readFile(outerShellPath, 'utf8') : html
+  await writeFile(join(root, 'index.html'), outerShellHtml)
+  await writeFile(join(publicDir, 'index.html'), outerShellHtml)
+  console.log(`Prepared DSH Web + Toolbox shell with ${String(entries.length)} client plugins.`)
 }
