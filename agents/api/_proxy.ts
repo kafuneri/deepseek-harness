@@ -28,6 +28,7 @@ function eventStream(context: any, kind: 'mux' | 'host'): Response {
   const encoder = new TextEncoder()
   let socket: WebSocket | undefined
   let sidecar: DshWebSidecar | undefined
+  let cancelled = false
   const signal = context.request?.signal as AbortSignal | undefined
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -47,20 +48,34 @@ function eventStream(context: any, kind: 'mux' | 'host'): Response {
         }
         try { controller.close() } catch { /* already cancelled */ }
       }
+      if (cancelled || signal?.aborted) {
+        try { controller.close() } catch { /* already cancelled */ }
+        return
+      }
       try {
         sidecar = await getDshWebSidecar(context)
+        if (cancelled || signal?.aborted) {
+          try { controller.close() } catch { /* already cancelled */ }
+          return
+        }
         const path = kind === 'mux' ? '/api/events.mux' : '/api/events.host'
         socket = new WebSocket(`ws://127.0.0.1:${String(sidecar.port)}${path}`, {
           headers: { origin: `http://127.0.0.1:${String(sidecar.port)}` },
         })
         const close = (): void => {
+          cancelled = true
           if (socket?.readyState === WebSocket.CONNECTING || socket?.readyState === WebSocket.OPEN) socket.close()
         }
         signal?.addEventListener('abort', close, { once: true })
         socket.once('open', () => {
+          if (cancelled || signal?.aborted) {
+            close()
+            return
+          }
           try { controller.enqueue(encoder.encode(': connected\n\n')) } catch { close() }
         })
         socket.on('message', data => {
+          if (sidecar) sidecar.lastUsedAt = Date.now()
           const payload = data.toString()
           if (kind === 'mux') {
             const fastFlush = /"(?:turn\/(?:completed|failed|cancelled)|session\/idle)"/.test(payload)
@@ -75,10 +90,11 @@ function eventStream(context: any, kind: 'mux' | 'host'): Response {
           try { controller.close() } catch { /* already cancelled */ }
         })
       } catch (error) {
-        streamError(error)
+        if (!cancelled) streamError(error)
       }
     },
     cancel() {
+      cancelled = true
       if (kind === 'mux') sidecar?.scheduleSync(500)
       if (socket?.readyState === WebSocket.CONNECTING || socket?.readyState === WebSocket.OPEN) socket.close()
     },
@@ -101,29 +117,39 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
-function requestedLockedPreset(body: unknown): string | undefined {
+function requestedLockedPreset(body: unknown, routePath = ''): string | undefined {
   const envelope = asRecord(body)
-  const method = typeof envelope?.method === 'string' ? envelope.method : ''
-  const payload = asRecord(envelope?.payload) ?? {}
-  if (method === 'agentPreset.select') {
+  const rawMethod = typeof envelope?.method === 'string' && envelope.method.trim()
+    ? envelope.method.trim()
+    : routePath.replace(/^\/api\//, '')
+  const payload = asRecord(envelope?.payload) ?? envelope ?? {}
+  if (rawMethod === 'agentPreset.select') {
     const id = String(payload.agentPreset || '')
     return LOCKED_BUILT_IN_PRESETS.has(id) ? id : undefined
   }
   if (payload.ns !== 'agent-presets') return undefined
-  if (method === 'settings.update') {
+  if (rawMethod === 'settings.update') {
     const id = String(asRecord(payload.patch)?.default || '')
     return LOCKED_BUILT_IN_PRESETS.has(id) ? id : undefined
   }
-  if (method === 'settings.replace') {
+  if (rawMethod === 'settings.replace') {
     const id = String(asRecord(payload.section)?.default || '')
     return LOCKED_BUILT_IN_PRESETS.has(id) ? id : undefined
   }
-  if (method === 'settings.mutate' && Array.isArray(payload.ops)) {
+  if (rawMethod === 'settings.mutate' && Array.isArray(payload.ops)) {
     for (const op of payload.ops) {
       const edit = asRecord(op)
       const path = Array.isArray(edit?.path) ? edit.path : []
-      if (edit?.op === 'set' && path.length === 1 && path[0] === 'default') {
-        const id = String(edit.value || '')
+      if (path.length === 1 && path[0] === 'default') {
+        if (edit?.op === 'delete') return 'default'
+        if (edit?.op === 'set') {
+          const id = String(edit.value || '')
+          if (LOCKED_BUILT_IN_PRESETS.has(id)) return id
+        }
+      }
+      if (path.length === 0 && edit?.op === 'set') {
+        const val = asRecord(edit.value)
+        const id = String(val?.default || '')
         if (LOCKED_BUILT_IN_PRESETS.has(id)) return id
       }
     }
@@ -207,7 +233,7 @@ async function proxy(context: any): Promise<Response> {
   if (path === '/api/events.host') return eventStream(context, 'host')
 
   const incomingBody = context.request?.body
-  const lockedPreset = requestedLockedPreset(incomingBody)
+  const lockedPreset = requestedLockedPreset(incomingBody, path)
   if (lockedPreset) return rejectLockedPreset(asRecord(incomingBody)?.rpcId, lockedPreset)
 
   const sidecar = await getDshWebSidecar(context)
@@ -227,6 +253,7 @@ async function proxy(context: any): Promise<Response> {
   const headers = new Headers(upstream.headers)
   headers.delete('content-length')
   headers.delete('transfer-encoding')
+  headers.delete('content-encoding')
   if (path === '/api/session.export' && method === 'GET') {
     const bytes = new Uint8Array(await upstream.arrayBuffer())
     if (!headers.has('content-type')) headers.set('content-type', 'application/zip')

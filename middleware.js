@@ -73,13 +73,13 @@ export async function verifyAdminPassword(input, expected) {
   return timingSafeEqual(new Uint8Array(a), new Uint8Array(b));
 }
 
-async function importHmacKey(secret) {
+async function importHmacKey(secret, usages = ['sign', 'verify']) {
   return crypto.subtle.importKey(
     'raw',
     utf8ToBytes(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
-    ['sign', 'verify'],
+    usages,
   );
 }
 
@@ -110,12 +110,15 @@ export async function verifySessionJwt(token, secret) {
   }
   if (header?.alg !== ALG) throw new Error('unsupported alg');
 
-  const key = await importHmacKey(secret);
-  const expected = new Uint8Array(
-    await crypto.subtle.sign('HMAC', key, utf8ToBytes(`${headerB64}.${payloadB64}`)),
-  );
-  const actual = b64urlToBytes(sigB64);
-  if (!timingSafeEqual(expected, actual)) throw new Error('signature mismatch');
+  const key = await importHmacKey(secret, ['verify']);
+  let actual;
+  try {
+    actual = b64urlToBytes(sigB64);
+  } catch {
+    throw new Error('malformed signature');
+  }
+  const ok = await crypto.subtle.verify('HMAC', key, actual, utf8ToBytes(`${headerB64}.${payloadB64}`));
+  if (!ok) throw new Error('signature mismatch');
 
   let payload;
   try {
@@ -500,6 +503,15 @@ function isAgentToolboxPath(path) {
   return path === '/toolbox/sandbox' || path === '/toolbox/scrape' || path === '/toolbox/convert';
 }
 
+function isAgentBackendPath(path) {
+  return path === '/api'
+    || path.startsWith('/api/')
+    || path === '/rpc'
+    || path.startsWith('/rpc/')
+    || isStopPath(path)
+    || isAgentToolboxPath(path);
+}
+
 function isShellOrUiPath(path) {
   return path === '/'
     || path === '/index.html'
@@ -609,21 +621,16 @@ export async function middleware(context) {
   const authenticated = await isRequestAuthenticated(request, env);
 
   if (authenticated) {
-    if ((isAgentArtifactPath(path) || isStopPath(path)) && !request.headers.get('makers-conversation-id')) {
-      return context.next({
-        request: {
-          headers: {
-            'makers-conversation-id': DEFAULT_ARTIFACT_CONVERSATION_ID,
-          },
-        },
-      });
-    }
-    if (isAgentToolboxPath(path)) {
+    if (isAgentBackendPath(path)) {
       const nextHeaders = {
         'x-public-origin': url.origin,
       };
       if (!request.headers.get('makers-conversation-id')) {
-        nextHeaders['makers-conversation-id'] = generateTempToolboxConversationId();
+        if (isAgentArtifactPath(path) || isStopPath(path)) {
+          nextHeaders['makers-conversation-id'] = DEFAULT_ARTIFACT_CONVERSATION_ID;
+        } else if (isAgentToolboxPath(path)) {
+          nextHeaders['makers-conversation-id'] = generateTempToolboxConversationId();
+        }
       }
       return context.next({
         request: {

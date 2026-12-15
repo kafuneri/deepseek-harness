@@ -1,6 +1,11 @@
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { gunzipSync, gzipSync } from 'node:zlib'
+import { promisify } from 'node:util'
+import { gunzip, gzip } from 'node:zlib'
+
+const gzipAsync = promisify(gzip)
+const gunzipAsync = promisify(gunzip)
+const SYNC_CONCURRENCY = 4
 import {
   enforceQuota,
   loadManifest,
@@ -219,7 +224,7 @@ export async function restoreDshHomeFromBlob(
       const rawBuf = await store.get(entry.blobKey, { type: 'arrayBuffer', consistency: 'strong' })
       if (!rawBuf) return
       const payload = Buffer.from(rawBuf)
-      const content = entry.encoding === 'gzip' ? gunzipSync(payload) : payload
+      const content = entry.encoding === 'gzip' ? await gunzipAsync(payload) : payload
       const target = join(home, relPath)
       await mkdir(dirname(target), { recursive: true })
       await writeFile(target, content)
@@ -241,7 +246,7 @@ export async function restoreDshHomeFromBlob(
       const rawBuf = await store.get(entry.blobKey, { type: 'arrayBuffer', consistency: 'strong' })
       if (!rawBuf) return
       const payload = Buffer.from(rawBuf)
-      const content = entry.encoding === 'gzip' ? gunzipSync(payload) : payload
+      const content = entry.encoding === 'gzip' ? await gunzipAsync(payload) : payload
       const target = join(home, 'sessions', relPath)
       await mkdir(dirname(target), { recursive: true })
       await writeFile(target, content)
@@ -318,16 +323,16 @@ export async function syncDshHomeToBlob(
   const pendingSessionUpdates: Array<{ relPath: string; entry: SessionManifestEntry }> = []
   const pendingFingerprints: Array<{ fpKey: string; size: number; mtimeMs: number }> = []
 
-  for (const file of changedState) {
+  await mapConcurrent(changedState, SYNC_CONCURRENCY, async file => {
     try {
       const preStat = await stat(file.absPath)
       const raw = await readFile(file.absPath)
-      const gz = gzipSync(raw)
+      const gz = await gzipAsync(raw)
       if (gz.byteLength > SINGLE_STATE_MAX_BYTES) {
         console.warn(`[session-sync] state file ${file.relPath} exceeds ${SINGLE_STATE_MAX_BYTES} bytes (${gz.byteLength}), skipping`)
         skippedTooLarge += 1
         pendingFingerprints.push({ fpKey: file.fpKey, size: preStat.size, mtimeMs: preStat.mtimeMs })
-        continue
+        return
       }
       const blobKey = `state/${file.relPath}.gz`
       await store.set(blobKey, toArrayBuffer(gz), { cacheControl: 'no-store' })
@@ -348,20 +353,20 @@ export async function syncDshHomeToBlob(
         console.warn(`[session-sync] failed to sync state ${file.relPath}:`, error)
       }
     }
-  }
+  })
 
-  for (const file of changedSessions) {
+  await mapConcurrent(changedSessions, SYNC_CONCURRENCY, async file => {
     try {
       const preStat = await stat(file.absPath)
       const raw = await readFile(file.absPath)
       const isZstd = file.relPath.endsWith('.jsonl.zstd')
       const encoding: 'raw' | 'gzip' = isZstd ? 'raw' : 'gzip'
-      const payload = isZstd ? raw : gzipSync(raw)
+      const payload = isZstd ? raw : await gzipAsync(raw)
       if (payload.byteLength > SINGLE_SESSION_MAX_BYTES) {
         console.warn(`[session-sync] session ${file.relPath} exceeds ${SINGLE_SESSION_MAX_BYTES} bytes (${payload.byteLength}), skipping`)
         skippedTooLarge += 1
         pendingFingerprints.push({ fpKey: file.fpKey, size: preStat.size, mtimeMs: preStat.mtimeMs })
-        continue
+        return
       }
       const blobKey = isZstd ? `sessions/${file.relPath}` : `sessions/${file.relPath}.gz`
       await store.set(blobKey, toArrayBuffer(payload), { cacheControl: 'no-store' })
@@ -382,7 +387,7 @@ export async function syncDshHomeToBlob(
         console.warn(`[session-sync] failed to sync session ${file.relPath}:`, error)
       }
     }
-  }
+  })
 
   const enforcement = await withManifestLock(async () => {
     const manifest = await loadManifest(store, now)
@@ -392,6 +397,7 @@ export async function syncDshHomeToBlob(
     for (const item of pendingSessionUpdates) {
       manifest.sessions[item.relPath] = item.entry
     }
+    const deletedFpKeys: string[] = []
     for (const relPath of deletedSessionRelPaths) {
       const existing = manifest.sessions[relPath]
       if (existing) {
@@ -403,13 +409,24 @@ export async function syncDshHomeToBlob(
         delete manifest.sessions[relPath]
         deletedSessions += 1
       }
-      fingerprints.delete(`sessions/${relPath}`)
+      deletedFpKeys.push(`sessions/${relPath}`)
+    }
+    const result = await enforceQuota(store, manifest, now)
+    const mutatedManifest = pendingStateUpdates.length > 0
+      || pendingSessionUpdates.length > 0
+      || deletedSessions > 0
+      || result.expiredArtifacts > 0
+      || result.evictedSessions > 0
+      || result.evictedArtifacts > 0
+    if (mutatedManifest) {
+      await saveManifest(store, manifest)
+    }
+    for (const fpKey of deletedFpKeys) {
+      fingerprints.delete(fpKey)
     }
     for (const fp of pendingFingerprints) {
       fingerprints.set(fp.fpKey, { size: fp.size, mtimeMs: fp.mtimeMs })
     }
-    const result = await enforceQuota(store, manifest, now)
-    await saveManifest(store, manifest)
     return result
   })
 

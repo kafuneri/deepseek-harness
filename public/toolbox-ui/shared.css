@@ -36,7 +36,12 @@
   }
 }
 
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0e1117;
   --card: #161b22;
   --card-alt: #1e2530;

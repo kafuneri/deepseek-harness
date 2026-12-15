@@ -183,6 +183,13 @@ test('ensureMakersDefaultModelSettings seeds, preserves valid choices, and migra
     yaml = await readFile(settingsPath, 'utf8')
     assert.match(yaml, /provider: edgeone-makers/)
     assert.match(yaml, /model: "Xing4\.1-Preview"/)
+
+    // 5. Migrate inline or trailing-space header (`agent-default-model: {}`)
+    await writeFile(settingsPath, 'agent-default-model: {}\nlocale:\n  preference: zh\n')
+    await ensureMakersDefaultModelSettings(home, 'Xing4.1-Preview', ['Xing4.1-Preview'])
+    yaml = await readFile(settingsPath, 'utf8')
+    assert.doesNotMatch(yaml, /agent-default-model:\s*\{\}/)
+    assert.match(yaml, /provider: edgeone-makers\n  model: "Xing4\.1-Preview"/)
   } finally {
     await rm(home, { recursive: true, force: true })
   }

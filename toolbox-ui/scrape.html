@@ -180,6 +180,11 @@
           statusText.textContent = '完成';
         } catch (err) {
           resultCard.classList.remove('hidden');
+          document.getElementById('page-title').textContent = '';
+          document.getElementById('page-url').textContent = '';
+          document.getElementById('meta-pills').innerHTML = '<span class="pill danger">抓取失败</span>';
+          document.getElementById('out-tabs').classList.add('hidden');
+          views.forEach((v) => v.classList.add('hidden'));
           errBox.textContent = err instanceof Error ? err.message : String(err);
           errBox.classList.remove('hidden');
           statusText.textContent = '';

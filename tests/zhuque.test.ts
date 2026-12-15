@@ -232,6 +232,37 @@ test('zhuque POST redacts bearer tokens and upstream URLs on failure', async () 
     assert.ok(!body.message.includes('internal.upstream.local'))
     assert.ok(body.message.includes('Bearer <redacted>'))
     assert.ok(body.message.includes('<url>'))
+
+    // Nested error.message object is extracted cleanly (never [object Object])
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      error: { message: 'Quota exceeded at https://internal.local with Bearer abc+def/123=' },
+    }), { status: 429 })) as typeof fetch
+    const nestedErr = await handleZhuqueRequest({
+      request: new Request('https://example.com/toolbox/zhuque', {
+        method: 'POST',
+        headers: { authorization: 'Bearer pw-test-user-only', 'content-type': 'application/json' },
+        body: JSON.stringify({ text: 'test nested error' }),
+      }),
+      env: { ADMIN_PASSWORD: 'pw-test-user-only', MAKERS_MODELS_API_KEY: 'mk-env-key' },
+    }, now)
+    assert.equal(nestedErr.status, 429)
+    const nestedBody = await nestedErr.json()
+    assert.doesNotMatch(nestedBody.message, /\[object Object\]|internal\.local|abc\+def/)
+
+    // Upstream TimeoutError returns structured 504
+    globalThis.fetch = (async () => {
+      throw Object.assign(new Error('Request timed out'), { name: 'TimeoutError' })
+    }) as typeof fetch
+    const timeoutRes = await handleZhuqueRequest({
+      request: new Request('https://example.com/toolbox/zhuque', {
+        method: 'POST',
+        headers: { authorization: 'Bearer pw-test-user-only', 'content-type': 'application/json' },
+        body: JSON.stringify({ text: 'test timeout' }),
+      }),
+      env: { ADMIN_PASSWORD: 'pw-test-user-only', MAKERS_MODELS_API_KEY: 'mk-env-key' },
+    }, now)
+    assert.equal(timeoutRes.status, 504)
+    assert.equal((await timeoutRes.json()).error, 'zhuque_timeout')
   } finally {
     globalThis.fetch = originalFetch
   }

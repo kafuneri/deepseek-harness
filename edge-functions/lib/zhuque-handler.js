@@ -3,7 +3,14 @@
  * Runs at Edge (0 Agent / 0 Sandbox cost), calling Makers Models @makers/zhuque-text.
  */
 
-import { envStr, isArtifactRequestAuthenticated, jsonResponse } from './artifacts-handler.js';
+import {
+  envStr,
+  isArtifactRequestAuthenticated,
+  jsonResponse,
+  redactErrorDetail,
+} from './artifacts-handler.js';
+
+export { redactErrorDetail };
 
 const DEFAULT_MAKERS_MODELS_BASE_URL = 'https://ai-gateway.edgeone.link/v1';
 const IMAGE_PORTAL_URL = 'https://matrix.tencent.com/ai-detect/';
@@ -23,11 +30,7 @@ function resolveHost(url) {
 }
 
 function redactDetail(raw) {
-  return String(raw || '')
-    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer <redacted>')
-    .replace(/https?:\/\/\S+/gi, '<url>')
-    .trim()
-    .slice(0, 300);
+  return redactErrorDetail(raw);
 }
 
 export async function handleZhuqueRequest(context, nowMs = Date.now()) {
@@ -92,17 +95,30 @@ export async function handleZhuqueRequest(context, nowMs = Date.now()) {
     }
 
     const isMerge = body?.is_merge === true;
-    const upstream = await fetch(`${baseUrl}/providers/zhuque-text/classify`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        text: rawText,
-        is_merge: isMerge,
-      }),
-    });
+    let upstream;
+    try {
+      upstream = await fetch(`${baseUrl}/providers/zhuque-text/classify`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          text: rawText,
+          is_merge: isMerge,
+        }),
+        signal: AbortSignal.timeout(25_000),
+      });
+    } catch (fetchErr) {
+      if (fetchErr && typeof fetchErr === 'object' && (fetchErr.name === 'TimeoutError' || fetchErr.name === 'AbortError')) {
+        return jsonResponse({
+          ok: false,
+          error: 'zhuque_timeout',
+          message: '朱雀检测网关请求超时，请稍后重试',
+        }, 504);
+      }
+      throw fetchErr;
+    }
 
     const rawResp = await upstream.text();
     let parsed = null;
@@ -113,7 +129,12 @@ export async function handleZhuqueRequest(context, nowMs = Date.now()) {
     }
 
     if (!upstream.ok) {
-      const detail = redactDetail(parsed?.message || parsed?.msg || parsed?.error || rawResp || `HTTP ${upstream.status}`);
+      const parsedErrorText = typeof parsed?.error === 'string'
+        ? parsed.error
+        : typeof parsed?.error?.message === 'string'
+          ? parsed.error.message
+          : '';
+      const detail = redactDetail(parsed?.message || parsed?.msg || parsedErrorText || rawResp || `HTTP ${upstream.status}`);
       return jsonResponse({
         ok: false,
         error: 'zhuque_upstream_error',

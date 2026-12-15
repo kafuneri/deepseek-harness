@@ -30,7 +30,7 @@ export function isTeleAiGateway(baseUrl?: string): boolean {
 }
 
 function isTeleAiDirectModel(model: unknown): boolean {
-  return typeof model === 'string' && /^(?:xing4\.1-preview|xing4\.0-29b-a4b|telechat3-438b-a24b)$/i.test(model.trim())
+  return typeof model === 'string' && /^(?:teleai\/)?(?:xing4\.1-preview|xing4\.0-29b-a4b|telechat3-438b-a24b)$/i.test(model.trim())
 }
 
 export function normalizeGatewayRequest(
@@ -119,27 +119,57 @@ async function proxyGatewayRequest(
     signal: controller.signal,
   })
 
+  const STRIPPED_HEADERS = new Set(['content-length', 'transfer-encoding', 'content-encoding', 'connection', 'keep-alive'])
   const headers = Object.fromEntries(
-    [...upstream.headers.entries()].filter(([name]) =>
-      name.toLowerCase() !== 'content-length' && name.toLowerCase() !== 'transfer-encoding'),
+    [...upstream.headers.entries()].filter(([name]) => !STRIPPED_HEADERS.has(name.toLowerCase())),
   )
   response.writeHead(upstream.status, headers)
   if (!upstream.body) {
-    response.end()
+    if (!response.writableEnded && !response.destroyed) response.end()
     return
   }
   for await (const chunk of upstream.body) {
+    if (response.destroyed || response.writableEnded) {
+      controller.abort()
+      break
+    }
     if (!response.write(chunk)) {
-      await new Promise<void>(resolve => response.once('drain', resolve))
+      const canContinue = await new Promise<boolean>(resolve => {
+        const onDrain = (): void => { cleanup(); resolve(true) }
+        const onClose = (): void => { cleanup(); resolve(false) }
+        const cleanup = (): void => {
+          response.off('drain', onDrain)
+          response.off('close', onClose)
+          response.off('error', onClose)
+        }
+        response.once('drain', onDrain)
+        response.once('close', onClose)
+        response.once('error', onClose)
+      })
+      if (!canContinue) {
+        controller.abort()
+        break
+      }
     }
   }
-  response.end()
+  if (!response.writableEnded && !response.destroyed) {
+    response.end()
+  }
 }
 
-export async function startLocalGatewayProxy(context: any, conversationId: string): Promise<LocalGatewayProxy> {
+export async function startLocalGatewayProxy(
+  contextOrGetter: any,
+  conversationId: string,
+): Promise<LocalGatewayProxy> {
+  const getContext = typeof contextOrGetter === 'function' ? contextOrGetter as () => any : () => contextOrGetter
   const server = createServer((request, response) => {
-    void proxyGatewayRequest(context, conversationId, request, response).catch(error => {
-      if (!response.headersSent) response.writeHead(502, { 'content-type': 'application/json' })
+    void proxyGatewayRequest(getContext(), conversationId, request, response).catch(error => {
+      if (response.writableEnded || response.destroyed) return
+      if (response.headersSent) {
+        response.destroy()
+        return
+      }
+      response.writeHead(502, { 'content-type': 'application/json' })
       response.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
     })
   })

@@ -84,22 +84,26 @@ async function createMcpServer(getContext: () => any, conversationId: string): P
     description: 'Execute a deterministic command in the EdgeOne Makers sandbox and return the result.',
     inputSchema: {},
   }, async () => {
-    const context = getContext()
-    const result = await context.sandbox.commands.run(
-      "printf 'DSH_MAKERS_SANDBOX_OK'",
-      { timeout: 10 },
-    )
-    return {
-      content: [{
-        type: 'text',
-        text: JSON.stringify({
-          ok: result.exitCode === 0 && result.stdout === 'DSH_MAKERS_SANDBOX_OK',
-          stdout: result.stdout,
-          stderr: result.stderr,
-          exitCode: result.exitCode,
-        }),
-      }],
-      isError: result.exitCode !== 0,
+    try {
+      const context = getContext()
+      const result = await context.sandbox.commands.run(
+        "printf 'DSH_MAKERS_SANDBOX_OK'",
+        { timeout: 10 },
+      )
+      return {
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            ok: result.exitCode === 0 && result.stdout === 'DSH_MAKERS_SANDBOX_OK',
+            stdout: result.stdout,
+            stderr: result.stderr,
+            exitCode: result.exitCode,
+          }),
+        }],
+        isError: result.exitCode !== 0,
+      }
+    } catch (error) {
+      return { content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true }
     }
   })
 
@@ -107,23 +111,33 @@ async function createMcpServer(getContext: () => any, conversationId: string): P
     description: 'Wait in the EdgeOne Makers sandbox. Used only to validate cancellation.',
     inputSchema: { seconds: z.number().int().min(1).max(30) },
   }, async ({ seconds }) => {
-    const context = getContext()
-    const result = await context.sandbox.commands.run(
-      `sleep ${String(seconds)}; printf 'WAIT_FINISHED'`,
-      { timeout: seconds + 5 },
-    )
-    return {
-      content: [{ type: 'text', text: result.stdout || result.stderr }],
-      isError: result.exitCode !== 0,
+    try {
+      const context = getContext()
+      const result = await context.sandbox.commands.run(
+        `sleep ${String(seconds)}; printf 'WAIT_FINISHED'`,
+        { timeout: seconds + 5 },
+      )
+      return {
+        content: [{ type: 'text', text: result.stdout || result.stderr }],
+        isError: result.exitCode !== 0,
+      }
+    } catch (error) {
+      return { content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true }
     }
   })
 
   register('workspace_list_files', {
     description: 'List the current coding workspace. Paths are relative to the workspace root.',
     inputSchema: {},
-  }, async () => ({
-    content: [{ type: 'text', text: JSON.stringify({ root: workspaceRoot(conversationId), items: await listWorkspace(getContext(), conversationId) }) }],
-  }))
+  }, async () => {
+    try {
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ root: workspaceRoot(conversationId), items: await listWorkspace(getContext(), conversationId) }) }],
+      }
+    } catch (error) {
+      return { content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true }
+    }
+  })
 
   register('workspace_read_file', {
     description: 'Read one UTF-8 source file from the coding workspace using a relative path.',
@@ -229,11 +243,17 @@ export async function startLocalMcpBridge(
         for await (const chunk of request) chunks.push(chunk as Buffer)
         const text = Buffer.concat(chunks).toString('utf8')
         parsedBody = text ? JSON.parse(text) : undefined
+        if (requestBodies.length >= 20) requestBodies.shift()
         requestBodies.push(parsedBody)
       }
       await handleMcpRequest(getContext, conversationId, request, response, parsedBody)
     })().catch(error => {
-      if (!response.headersSent) response.writeHead(500)
+      if (response.writableEnded || response.destroyed) return
+      if (response.headersSent) {
+        response.destroy()
+        return
+      }
+      response.writeHead(500)
       response.end(error instanceof Error ? error.message : String(error))
     })
   })

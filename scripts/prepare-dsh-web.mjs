@@ -1243,6 +1243,44 @@ function patchLocaleBundle(source) {
   )
 }
 
+export function patchThemeSyncBundle(source) {
+  return mustReplace(
+    source,
+    `		function apply(ctx) {
+			const theme = new ThemeRuntime(ctx, ctx.settingsScope.bind({ namespace: THEME_SETTINGS_NAMESPACE }));
+			ctx.provide("theme", theme);`,
+    `		function apply(ctx) {
+			const theme = new ThemeRuntime(ctx, ctx.settingsScope.bind({ namespace: THEME_SETTINGS_NAMESPACE }));
+			ctx.provide("theme", theme);
+			if (typeof window !== "undefined") {
+				try {
+					const savedWb = localStorage.getItem("wb-theme");
+					if (savedWb === "light" || savedWb === "dark") theme.setTheme(savedWb);
+				} catch {}
+				window.addEventListener("message", (ev) => {
+					if (ev.origin !== window.location.origin) return;
+					const msg = ev.data;
+					if (msg && msg.type === "wb-theme" && (msg.theme === "light" || msg.theme === "dark" || msg.theme === "system")) {
+						theme.setTheme(msg.theme);
+					}
+				});
+				ctx.on("theme/change", (snap) => {
+					try {
+						if (window.parent && window.parent !== window) {
+							window.parent.postMessage({ type: "dsh-theme-changed", scheme: snap?.active?.colorScheme, preference: snap?.preference }, window.location.origin);
+						}
+					} catch {}
+				});
+				try {
+					if (window.parent && window.parent !== window) {
+						window.parent.postMessage({ type: "dsh-theme-ready" }, window.location.origin);
+					}
+				} catch {}
+			}`,
+    'theme sync bridge',
+  )
+}
+
 function patchSessionLogExportBundle(source) {
   return mustReplace(
     source,
@@ -1290,6 +1328,7 @@ async function clientPackages() {
     if (manifest.name === '@deepseek-ai/dsh-client-ui-settings') source = patchSettingsBundle(source)
     if (manifest.name === '@deepseek-ai/dsh-client-ui-settings-models') source = patchSettingsModelsBundle(source)
     if (manifest.name === '@deepseek-ai/dsh-client-ui-model-selection') source = patchModelSelectionBundle(source)
+    if (manifest.name === '@deepseek-ai/dsh-client-ui-theme') source = patchThemeSyncBundle(source)
     if (manifest.name === '@deepseek-ai/dsh-session-log-export') source = patchSessionLogExportBundle(source)
     if (manifest.name === '@deepseek-ai/dsh-client-locale') source = patchLocaleBundle(source)
     const target = join(publicDir, 'plugins', ...manifest.name.split('/'), 'client.js')

@@ -133,24 +133,42 @@ export async function handleArtifactDownload(
       return jsonError({ error: 'not_found', message: 'File not found in artifact bundle' }, 404)
     }
 
+    const mime = String(fileEntry.contentType || 'application/octet-stream').split(';')[0].trim().toLowerCase()
+    const forceAttachment = mime === 'text/html' || mime === 'image/svg+xml' || mime === 'application/xhtml+xml'
     const headers = new Headers({
       'content-type': fileEntry.contentType || 'application/octet-stream',
       'accept-ranges': 'bytes',
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
     })
-    if (download === '1' || download === 'true') {
+    if (forceAttachment || download === '1' || download === 'true') {
       headers.set('content-disposition', buildAttachmentDisposition(relPath))
     }
 
     const rangeHeader = readHeader(context?.request?.headers, 'range')
 
-    if (method === 'HEAD' && !rangeHeader && typeof store.getMetadata === 'function') {
+    if (method === 'HEAD' && typeof store.getMetadata === 'function') {
       const meta = await store.getMetadata(fileEntry.blobKey, { consistency: 'strong' })
       if (!meta) {
         return jsonError({ error: 'not_found', message: 'Artifact blob object missing' }, 404)
       }
-      headers.set('x-artifact-size', String(fileEntry.bytes))
+      const metaSize = Math.max(0, Number(fileEntry.bytes) || 0)
+      if (rangeHeader) {
+        if (metaSize === 0) {
+          headers.set('content-range', 'bytes */0')
+          return new Response(null, { status: 416, headers })
+        }
+        const parsed = parseByteRange(rangeHeader, metaSize)
+        if (parsed.invalid) {
+          headers.set('content-range', `bytes */${String(metaSize)}`)
+          return new Response(null, { status: 416, headers })
+        }
+        headers.set('content-range', `bytes ${String(parsed.start)}-${String(parsed.end)}/${String(metaSize)}`)
+        headers.set('x-artifact-size', String(parsed.end - parsed.start + 1))
+        return new Response(null, { status: 206, headers })
+      }
+      headers.set('x-artifact-size', String(metaSize))
       return new Response(null, { status: 200, headers })
     }
 
@@ -182,7 +200,11 @@ export async function handleArtifactDownload(
     const totalLength = bytes.byteLength
     let status = 200
     let payload = bytes
-    if (rangeHeader && totalLength > 0) {
+    if (rangeHeader) {
+      if (totalLength === 0) {
+        headers.set('content-range', 'bytes */0')
+        return new Response(null, { status: 416, headers })
+      }
       const parsed = parseByteRange(rangeHeader, totalLength)
       if (parsed.invalid) {
         headers.set('content-range', `bytes */${String(totalLength)}`)

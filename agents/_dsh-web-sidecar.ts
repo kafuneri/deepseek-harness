@@ -204,7 +204,7 @@ async function writeProfilePatch(
   ].join('\n'))
   await writeFile(
     join(presetRoot, 'makers-mcp-permission.mjs'),
-    makersMcpPermissionSource(),
+    makersMcpPermissionSource(options.defaultPermission),
   )
   await writeFile(join(presetRoot, 'agent.cordis.yml'), [
     '- id: persona',
@@ -314,22 +314,30 @@ async function callRpc(port: number, method: string, payload: Record<string, unk
 async function waitForReady(child: ChildProcess, port: number): Promise<void> {
   const deadline = Date.now() + 45_000
   let stderr = ''
-  child.stderr?.setEncoding('utf8')
-  child.stderr?.on('data', chunk => { stderr = `${stderr}${String(chunk)}`.slice(-8_000) })
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`DSH Web sidecar exited with ${String(child.exitCode)}: ${stderr}`)
-    }
-    try {
-      const response = await fetch(`http://127.0.0.1:${String(port)}/`, { signal: AbortSignal.timeout(1_000) })
-      if (response.ok) return
-    } catch {
-      // The server is still booting.
-    }
-    await new Promise(resolve => setTimeout(resolve, 250))
+  const onStderrData = (chunk: unknown): void => {
+    stderr = `${stderr}${String(chunk)}`.slice(-8_000)
   }
-  child.kill('SIGTERM')
-  throw new Error(`DSH Web sidecar did not become ready: ${stderr}`)
+  child.stderr?.setEncoding('utf8')
+  child.stderr?.on('data', onStderrData)
+  try {
+    while (Date.now() < deadline) {
+      if (child.exitCode !== null) {
+        throw new Error(`DSH Web sidecar exited with ${String(child.exitCode)}: ${stderr}`)
+      }
+      try {
+        const response = await fetch(`http://127.0.0.1:${String(port)}/`, { signal: AbortSignal.timeout(1_000) })
+        if (response.ok) return
+      } catch {
+        // The server is still booting.
+      }
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
+    child.kill('SIGTERM')
+    throw new Error(`DSH Web sidecar did not become ready: ${stderr}`)
+  } finally {
+    child.stderr?.off('data', onStderrData)
+    child.stderr?.resume()
+  }
 }
 
 async function startSidecar(context: any, conversationId: string): Promise<DshWebSidecar> {
@@ -337,42 +345,12 @@ async function startSidecar(context: any, conversationId: string): Promise<DshWe
   const contextRef = { current: context }
   const [port, gateway, mcp] = await Promise.all([
     freePort(),
-    startLocalGatewayProxy(context, conversationId),
+    startLocalGatewayProxy(() => contextRef.current, conversationId),
     startLocalMcpBridge(() => contextRef.current, conversationId),
   ])
-  const home = dshHomeFor(conversationId)
-  const workspacePath = join(home, 'workspace')
-  const rawModelEnv = envString(context, 'AI_GATEWAY_MODEL')
-  const catalog = makersModelCatalog(rawModelEnv)
-  const defaultModel = resolveDefaultModel(rawModelEnv)
-  const gatewayDisplayName = resolveGatewayDisplayName(context?.env)
-  const personaText = buildPersonaText(context?.env)
-  const defaultPermission = resolveDefaultPermission(context?.env)
-  const deepseekApiKey = envString(context, 'DEEPSEEK_API_KEY')
-  const deepseekBaseUrl = envString(context, 'DEEPSEEK_BASE_URL')
-  await mkdir(workspacePath, { recursive: true })
-  const restored = await restoreDshHomeFromBlob(context, home)
-  if (!restored.settingsRestored) {
-    await restoreDshSettingsYaml(context, conversationId, home)
-  }
-  await ensureMakersDefaultModelSettings(home, defaultModel, catalog.map(model => model.id))
-  await writeProfilePatch(home, {
-    mcpUrl: mcp.url,
-    gatewayBaseUrl: gateway.baseUrl,
-    defaultModel,
-    catalog,
-    gatewayDisplayName,
-    personaText,
-    defaultPermission,
-  })
-  const fingerprints = restored.fingerprints
 
   let syncTimer: ReturnType<typeof setTimeout> | undefined
   let maxWaitTimer: ReturnType<typeof setTimeout> | undefined
-  let syncPending = false
-  let syncInFlight: Promise<void> | null = null
-  let closed = false
-
   const clearSyncTimers = (): void => {
     if (syncTimer) {
       clearTimeout(syncTimer)
@@ -382,6 +360,91 @@ async function startSidecar(context: any, conversationId: string): Promise<DshWe
       clearTimeout(maxWaitTimer)
       maxWaitTimer = undefined
     }
+  }
+
+  let child: ChildProcess | undefined
+  let home = ''
+  let fingerprints: SyncedFileFingerprint = new Map()
+  let syncPending = false
+  let syncInFlight: Promise<void> | null = null
+  let closed = false
+
+  const terminateChild = async (): Promise<void> => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return
+    child.kill('SIGTERM')
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      new Promise<void>(resolve => child!.once('exit', () => resolve())),
+      new Promise<void>(resolve => {
+        killTimer = setTimeout(() => {
+          if (child && child.exitCode === null && child.signalCode === null) {
+            child.kill('SIGKILL')
+          }
+          resolve()
+        }, 3_000)
+        killTimer.unref?.()
+      }),
+    ])
+    if (killTimer) clearTimeout(killTimer)
+  }
+
+  try {
+    home = dshHomeFor(conversationId)
+    const workspacePath = join(home, 'workspace')
+    const rawModelEnv = envString(context, 'AI_GATEWAY_MODEL')
+    const catalog = makersModelCatalog(rawModelEnv)
+    const defaultModel = resolveDefaultModel(rawModelEnv)
+    const gatewayDisplayName = resolveGatewayDisplayName(context?.env)
+    const personaText = buildPersonaText(context?.env)
+    const defaultPermission = resolveDefaultPermission(context?.env)
+    const deepseekApiKey = envString(context, 'DEEPSEEK_API_KEY')
+    const deepseekBaseUrl = envString(context, 'DEEPSEEK_BASE_URL')
+    await mkdir(workspacePath, { recursive: true })
+    const restored = await restoreDshHomeFromBlob(context, home)
+    if (!restored.settingsRestored) {
+      await restoreDshSettingsYaml(context, conversationId, home)
+    }
+    await ensureMakersDefaultModelSettings(home, defaultModel, catalog.map(model => model.id))
+    await writeProfilePatch(home, {
+      mcpUrl: mcp.url,
+      gatewayBaseUrl: gateway.baseUrl,
+      defaultModel,
+      catalog,
+      gatewayDisplayName,
+      personaText,
+      defaultPermission,
+    })
+    fingerprints = restored.fingerprints
+
+    const dshBin = join(dirname(require.resolve('@deepseek-ai/dsh/package.json')), 'lib', 'bin.js')
+    child = spawn(process.execPath, [
+      '--expose-internals',
+      dshBin,
+      'web',
+      '--host', '127.0.0.1',
+      '--port', String(port),
+    ], {
+      cwd: home,
+      env: {
+        PATH: typeof context.env?.PATH === 'string' ? context.env.PATH : '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+        HOME: '/tmp',
+        DSH_HOME: home,
+        DSH_CWD: home,
+        [MAKERS_GATEWAY_API_KEY_ENV]: 'makers-proxy',
+        ...(deepseekApiKey ? { DEEPSEEK_API_KEY: deepseekApiKey } : {}),
+        ...(deepseekBaseUrl ? { DEEPSEEK_BASE_URL: deepseekBaseUrl } : {}),
+        DSH_TELEMETRY_DISABLED: '1',
+        NO_COLOR: '1',
+      },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    })
+    await waitForReady(child, port)
+    await callRpc(port, 'workspace.create', { path: workspacePath })
+  } catch (error) {
+    clearSyncTimers()
+    await terminateChild().catch(() => {})
+    await Promise.allSettled([gateway.close(), mcp.close()])
+    throw error
   }
 
   const runSyncLoop = async (): Promise<void> => {
@@ -424,37 +487,6 @@ async function startSidecar(context: any, conversationId: string): Promise<DshWe
     await runSyncLoop()
   }
 
-  const dshBin = join(dirname(require.resolve('@deepseek-ai/dsh/package.json')), 'lib', 'bin.js')
-  const child = spawn(process.execPath, [
-    '--expose-internals',
-    dshBin,
-    'web',
-    '--host', '127.0.0.1',
-    '--port', String(port),
-  ], {
-    cwd: home,
-    env: {
-      PATH: typeof context.env?.PATH === 'string' ? context.env.PATH : '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-      HOME: '/tmp',
-      DSH_HOME: home,
-      DSH_CWD: home,
-      [MAKERS_GATEWAY_API_KEY_ENV]: 'makers-proxy',
-      ...(deepseekApiKey ? { DEEPSEEK_API_KEY: deepseekApiKey } : {}),
-      ...(deepseekBaseUrl ? { DEEPSEEK_BASE_URL: deepseekBaseUrl } : {}),
-      DSH_TELEMETRY_DISABLED: '1',
-      NO_COLOR: '1',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  try {
-    await waitForReady(child, port)
-    await callRpc(port, 'workspace.create', { path: workspacePath })
-  } catch (error) {
-    clearSyncTimers()
-    await Promise.allSettled([gateway.close(), mcp.close()])
-    throw error
-  }
-
   const sidecar: DshWebSidecar = {
     conversationId,
     home,
@@ -474,11 +506,7 @@ async function startSidecar(context: any, conversationId: string): Promise<DshWe
       closed = true
       clearSyncTimers()
       await snapshotDshSettingsYaml(contextRef.current, conversationId, home)
-      child.kill('SIGTERM')
-      await Promise.race([
-        new Promise<void>(resolve => child.once('exit', () => resolve())),
-        new Promise<void>(resolve => setTimeout(() => { child.kill('SIGKILL'); resolve() }, 3_000)),
-      ])
+      await terminateChild()
       await flushSync()
       await Promise.allSettled([gateway.close(), mcp.close()])
     },
@@ -488,15 +516,19 @@ async function startSidecar(context: any, conversationId: string): Promise<DshWe
     if (current) void current.then(value => { if (value === sidecar) sidecars.delete(conversationId) })
     if (!closed) {
       closed = true
-      void flushSync()
+      clearSyncTimers()
+      void flushSync().finally(() => {
+        void Promise.allSettled([gateway.close(), mcp.close()])
+      })
     }
   })
   return sidecar
 }
 
-function sweepIdleSidecars(): void {
+function sweepIdleSidecars(excludeConversationId?: string): void {
   const cutoff = Date.now() - SIDECAR_IDLE_MS
   for (const [conversationId, pending] of sidecars) {
+    if (excludeConversationId && conversationId === excludeConversationId) continue
     void pending.then(sidecar => {
       if (sidecar.lastUsedAt >= cutoff) return
       if (sidecars.get(conversationId) === pending) sidecars.delete(conversationId)
@@ -508,7 +540,7 @@ function sweepIdleSidecars(): void {
 export async function getDshWebSidecar(context: any): Promise<DshWebSidecar> {
   const conversationId = String(context.conversation_id || '').trim()
   if (!conversationId) throw new Error('makers-conversation-id is required for DSH Web.')
-  sweepIdleSidecars()
+  sweepIdleSidecars(conversationId)
   let pending = sidecars.get(conversationId)
   if (!pending) {
     pending = startSidecar(context, conversationId)
@@ -560,7 +592,12 @@ export async function stopDshWebSidecar(conversationId: string): Promise<boolean
   const pending = sidecars.get(conversationId)
   if (!pending) return false
   sidecars.delete(conversationId)
-  const sidecar = await pending
+  let sidecar: DshWebSidecar
+  try {
+    sidecar = await pending
+  } catch {
+    return false
+  }
   await sidecar.close()
   return true
 }

@@ -84,6 +84,11 @@
       },
     });
     const text = await res.text();
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const trimmed = text.trimStart().toLowerCase();
+    if (res.status === 401 || contentType.includes('text/html') || trimmed.startsWith('<!doctype html')) {
+      throw new Error('登录状态已过期或未授权，请刷新页面重新登录');
+    }
     let data = null;
     try {
       data = text ? JSON.parse(text) : null;
@@ -92,6 +97,9 @@
     }
     if (!res.ok) {
       throw new Error((data && (data.message || data.error)) || text.slice(0, 200) || `HTTP ${res.status}`);
+    }
+    if (!data || typeof data !== 'object') {
+      throw new Error('接口返回格式异常（非有效 JSON）');
     }
     return data;
   };
@@ -118,6 +126,9 @@
         bytes: file.size,
       }),
     });
+    if (!signed?.uploadUrl || !signed?.tempKey) {
+      throw new Error('未获取到有效的 Blob 预签名上传地址');
+    }
     if (typeof onStage === 'function') onStage(`正在上传 ${formatBytes(file.size)} 到 EdgeOne Blob…`);
     const putRes = await fetch(signed.uploadUrl, {
       method: 'PUT',

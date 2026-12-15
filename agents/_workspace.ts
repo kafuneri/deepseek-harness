@@ -143,42 +143,76 @@ async function restoreWorkspaceSnapshot(context: any, conversationId: string, ro
   }
 }
 
+const snapshotSaveQueues = new Map<string, Promise<void>>()
+const initializedWorkspaces = new WeakMap<object, Map<string, Promise<void>>>()
+
 async function saveWorkspaceSnapshotFile(
   context: any,
   conversationId: string,
   path: string,
   content: string,
 ): Promise<void> {
-  const snapshot = await loadWorkspaceSnapshot(context, conversationId)
-  snapshot[path] = { content, updatedAt: Date.now() }
-  const ordered = Object.entries(snapshot)
-    .sort((left, right) => right[1].updatedAt - left[1].updatedAt)
-  const bounded: WorkspaceSnapshot = {}
-  let bytes = 0
-  for (const [candidatePath, file] of ordered) {
-    const size = new TextEncoder().encode(file.content).byteLength
-    if (Object.keys(bounded).length >= SNAPSHOT_FILE_LIMIT || bytes + size > SNAPSHOT_BYTE_LIMIT) continue
-    bounded[candidatePath] = file
-    bytes += size
-  }
-  try {
-    await updateConversationMetadata(context, conversationId, { workspaceSnapshot: bounded })
-  } catch (error) {
-    console.warn('[workspace] snapshot persistence failed:', error)
+  const prev = snapshotSaveQueues.get(conversationId) ?? Promise.resolve()
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      const snapshot = await loadWorkspaceSnapshot(context, conversationId)
+      snapshot[path] = { content, updatedAt: Date.now() }
+      const ordered = Object.entries(snapshot)
+        .sort((left, right) => right[1].updatedAt - left[1].updatedAt)
+      const bounded: WorkspaceSnapshot = {}
+      let bytes = 0
+      for (const [candidatePath, file] of ordered) {
+        const size = new TextEncoder().encode(file.content).byteLength
+        if (Object.keys(bounded).length >= SNAPSHOT_FILE_LIMIT || bytes + size > SNAPSHOT_BYTE_LIMIT) continue
+        bounded[candidatePath] = file
+        bytes += size
+      }
+      try {
+        await updateConversationMetadata(context, conversationId, { workspaceSnapshot: bounded })
+      } catch (error) {
+        console.warn('[workspace] snapshot persistence failed:', error)
+      }
+    })
+  snapshotSaveQueues.set(conversationId, next)
+  await next
+  if (snapshotSaveQueues.get(conversationId) === next) {
+    snapshotSaveQueues.delete(conversationId)
   }
 }
 
 export async function ensureWorkspace(context: any, conversationId: string): Promise<string> {
   const root = workspaceRoot(conversationId)
-  await context.sandbox.files.makeDir(root)
-  await restoreWorkspaceSnapshot(context, conversationId, root)
+  const sandboxObj = context?.sandbox && typeof context.sandbox === 'object' ? context.sandbox : null
+  if (!sandboxObj) {
+    await context.sandbox.files.makeDir(root)
+    await restoreWorkspaceSnapshot(context, conversationId, root)
+    return root
+  }
+  let perSandbox = initializedWorkspaces.get(sandboxObj)
+  if (!perSandbox) {
+    perSandbox = new Map()
+    initializedWorkspaces.set(sandboxObj, perSandbox)
+  }
+  let initPromise = perSandbox.get(root)
+  if (!initPromise) {
+    initPromise = (async () => {
+      await context.sandbox.files.makeDir(root)
+      await restoreWorkspaceSnapshot(context, conversationId, root)
+    })().catch(error => {
+      perSandbox!.delete(root)
+      throw error
+    })
+    perSandbox.set(root, initPromise)
+  }
+  await initPromise
   return root
 }
 
 export async function listWorkspace(context: any, conversationId: string): Promise<WorkspaceItem[]> {
   const root = await ensureWorkspace(context, conversationId)
   const ignored = [...IGNORED_DIRECTORIES]
-    .map(directory => `-path './${directory}'`)
+    .map(directory => `-name ${shellQuote(directory)}`)
     .join(' -o ')
   const expression = `find . \\( ${ignored} \\) -prune -o -maxdepth 6`
   const result = await context.sandbox.commands.run([

@@ -752,3 +752,130 @@ test('artifacts dashboard uses custom modal/copy UI and DELETE /artifacts/?expir
   assert.equal(nextManifest.artifacts.exp1, undefined)
   assert.ok(nextManifest.artifacts.active1)
 })
+
+test('artifacts handler sets CSP + Referrer-Policy for inline HTML/SVG, handles NaN expiresAt, and preserves concurrent manifest writes on DELETE', async () => {
+  const env = { ADMIN_PASSWORD: 'test-password', ADMIN_SESSION_SECRET: 'test-secret' }
+  const now = 1_760_000_000_000
+  const manifest = {
+    version: 1,
+    updatedAt: now,
+    sessions: {},
+    state: {},
+    artifacts: {
+      html1: {
+        id: 'html1',
+        createdAt: now - 1000,
+        expiresAt: now + 86_400_000,
+        totalBytes: 12,
+        files: [
+          { relPath: 'index.html', blobKey: 'artifacts/html1/index.html', bytes: 12, contentType: 'text/html; charset=utf-8' },
+          { relPath: 'icon.svg', blobKey: 'artifacts/html1/icon.svg', bytes: 10, contentType: 'image/svg+xml' },
+        ],
+      },
+      corruptNan: {
+        id: 'corruptNan',
+        createdAt: now - 5000,
+        expiresAt: 'invalid-nan',
+        totalBytes: 5,
+        files: [{ relPath: 'x.txt', blobKey: 'artifacts/corruptNan/x.txt', bytes: 5, contentType: 'text/plain' }],
+      },
+    },
+  }
+  const { data, store } = createMockBlobStore(new Map<string, string | Uint8Array>([
+    ['manifest.json', JSON.stringify(manifest)],
+    ['artifacts/html1/index.html', '<h1>Hi</h1>'],
+    ['artifacts/html1/icon.svg', '<svg></svg>'],
+    ['artifacts/corruptNan/x.txt', 'hello'],
+  ]))
+  const authHeaders = { authorization: 'Bearer test-password' }
+
+  const htmlRes = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/html1/', { headers: authHeaders }), env },
+    () => store,
+    now,
+  )
+  assert.equal(htmlRes.status, 200)
+  assert.equal(htmlRes.headers.get('referrer-policy'), 'no-referrer')
+  assert.match(String(htmlRes.headers.get('content-security-policy') || ''), /connect-src 'none'/)
+
+  const svgRes = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/html1/icon.svg', { headers: authHeaders }), env },
+    () => store,
+    now,
+  )
+  assert.equal(svgRes.status, 200)
+  assert.match(String(svgRes.headers.get('content-security-policy') || ''), /\bsandbox\b/)
+
+  // NaN expiresAt returns 404 (not 500 RangeError) and can be purged cleanly
+  const nanGet = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/corruptNan/', { headers: authHeaders }), env },
+    () => store,
+    now,
+  )
+  assert.equal(nanGet.status, 404)
+
+  const purgeRes = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/?expired=1', { method: 'DELETE', headers: authHeaders }), env },
+    () => store,
+    now,
+  )
+  assert.equal(purgeRes.status, 200)
+  assert.deepEqual(await purgeRes.json(), { ok: true, purged: 1 })
+  assert.equal(JSON.parse(String(data.get('manifest.json'))).artifacts.corruptNan, undefined)
+
+  // Concurrent write during DELETE blob deletion is preserved when manifest is re-read
+  let injectedConcurrent = false
+  const racingStore = {
+    ...store,
+    async delete(key: string) {
+      await store.delete(key)
+      if (!injectedConcurrent && key === 'artifacts/html1/index.html') {
+        injectedConcurrent = true
+        const m = JSON.parse(String(data.get('manifest.json')))
+        m.artifacts.concurrentNew = {
+          id: 'concurrentNew',
+          createdAt: now,
+          expiresAt: now + 86_400_000,
+          totalBytes: 3,
+          files: [{ relPath: 'n.txt', blobKey: 'artifacts/concurrentNew/n.txt', bytes: 3, contentType: 'text/plain' }],
+        }
+        data.set('manifest.json', JSON.stringify(m))
+      }
+    },
+  }
+  const delRaceRes = await handleArtifactsRequest(
+    { request: new Request('https://example.com/artifacts/html1', { method: 'DELETE', headers: authHeaders }), env },
+    () => racingStore,
+    now,
+  )
+  assert.equal(delRaceRes.status, 200)
+  const finalManifest = JSON.parse(String(data.get('manifest.json')))
+  assert.equal(finalManifest.artifacts.html1, undefined)
+  assert.ok(finalManifest.artifacts.concurrentNew, 'concurrently added artifact must survive DELETE')
+
+  // /api/artifact HEAD+Range uses getMetadata without arrayBuffer, and forces attachment for SVG/HTML
+  let arrayBufferReads = 0
+  const apiStore = {
+    ...store,
+    async get(key: string, opts: { type?: string } = {}) {
+      if (key !== 'manifest.json' && opts.type === 'arrayBuffer') arrayBufferReads += 1
+      return store.get(key, opts)
+    },
+    async getMetadata(key: string) {
+      return data.has(key) ? { size: 12 } : null
+    },
+  }
+  data.set('artifacts/html1/icon.svg', '<svg></svg>')
+  data.set('manifest.json', JSON.stringify(manifest))
+  const headRangeRes = await handleArtifactDownload({
+    request: {
+      method: 'HEAD',
+      url: 'https://example.com/api/artifact?id=html1&path=icon.svg',
+      headers: { authorization: 'Bearer test-password', range: 'bytes=0-3' },
+    },
+    env,
+  }, { store: apiStore, now })
+  assert.equal(headRangeRes.status, 206)
+  assert.equal(arrayBufferReads, 0)
+  assert.match(String(headRangeRes.headers.get('content-disposition') || ''), /^attachment;/)
+})

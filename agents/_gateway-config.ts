@@ -284,7 +284,7 @@ export async function ensureMakersDefaultModelSettings(
   const section = makersDefaultModelSection(defaultModel)
   const next = normalized.trim()
     ? /^agent-default-model:/m.test(normalized)
-      ? normalized.replace(/^agent-default-model:\n(?:[ \t]+.*\n)*/m, section)
+      ? normalized.replace(/^agent-default-model:[^\n]*\n(?:[ \t]+.*\n)*/m, section)
       : `${normalized.replace(/\s*$/, '')}\n\n${section}`
     : section
   await mkdir(home, { recursive: true })

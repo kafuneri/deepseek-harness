@@ -14,4 +14,4 @@ export function makersToolGate(mode: string, tool: string): 'allow' | 'ask'
 export function makersAskReason(mode: string, tool: string): string
 export function makersRawToolName(publicName: unknown): string | null
 export function apply(ctx: any): void
-export function makersMcpPermissionSource(): string
+export function makersMcpPermissionSource(defaultPermission?: string): string

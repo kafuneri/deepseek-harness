@@ -41,6 +41,7 @@ const MIME_BY_EXT: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.avif': 'image/avif',
   '.gif': 'image/gif',
   '.ico': 'image/x-icon',
   '.pdf': 'application/pdf',
@@ -188,7 +189,11 @@ function encodePathSegments(relPath: string): string {
 function normalizeArtifactTarget(raw: string): string | null {
   const trimmed = raw.trim().replaceAll('\\', '/').replace(/\/+$/, '')
   if (!trimmed || trimmed === '.' || trimmed === './') return '.'
-  return normalizeWorkspacePath(trimmed)
+  if (trimmed.startsWith('-')) return null
+  const normalized = normalizeWorkspacePath(trimmed)
+  if (!normalized) return null
+  if (normalized.split('/').some(seg => /^[!()]+$/.test(seg))) return null
+  return normalized
 }
 
 function shouldIgnoreRelPath(relPath: string): boolean {
@@ -210,7 +215,8 @@ async function discoverSandboxFiles(
   root: string,
   targets: string[],
 ): Promise<DiscoveredFile[]> {
-  const quotedTargets = targets.map(t => shellQuote(t)).join(' ')
+  const safeTargets = targets.map(t => (t === '.' ? '.' : `./${t}`))
+  const quotedTargets = safeTargets.map(t => shellQuote(t)).join(' ')
   const pruneExpr = [...IGNORED_PATH_SEGMENTS]
     .map(name => `-name ${shellQuote(name)}`)
     .join(' -o ')
@@ -218,8 +224,9 @@ async function discoverSandboxFiles(
   let result: { exitCode: number; stdout?: string; stderr?: string }
   try {
     result = await context.sandbox.commands.run(cmd, { cwd: root, timeout: 30 })
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error)
+  } catch (error: any) {
+    const detail = (typeof error?.stderr === 'string' && error.stderr.trim())
+      || (error instanceof Error ? error.message : String(error))
     throw new Error(`Failed to inspect workspace path(s) (${targets.join(', ')}): ${detail}`)
   }
   if (result.exitCode !== 0) {
@@ -287,7 +294,12 @@ async function uploadFileViaFallbackSet(
   blobKey: string,
   relPath: string,
 ): Promise<void> {
-  const res = await context.sandbox.commands.run(`base64 ${shellQuote(relPath)}`, { cwd: root, timeout: 60 })
+  let res: { exitCode?: number; stdout?: string } = { exitCode: 1 }
+  try {
+    res = await context.sandbox.commands.run(`base64 ${shellQuote(relPath)}`, { cwd: root, timeout: 60 })
+  } catch {
+    res = { exitCode: 1 }
+  }
   let bytes: Buffer
   if (res.exitCode === 0 && typeof res.stdout === 'string' && res.stdout.trim()) {
     bytes = Buffer.from(res.stdout.replace(/\s+/g, ''), 'base64')
@@ -469,6 +481,106 @@ export async function publishFilesFromSandboxDir(
       url: makeUrl(`/artifacts/${artifactId}/${encodePathSegments(file.relPath)}`),
     })),
     ...(skippedEmptyFiles.length > 0 ? { skippedEmptyFiles } : {}),
+    quota: finalEnforcement.stats,
+  }
+}
+
+export async function publishBufferArtifact(
+  context: any,
+  filename: string,
+  data: Uint8Array | Buffer | string,
+  options?: { title?: string; contentType?: string; store?: BlobStoreLike; now?: number },
+): Promise<PublishArtifactResult> {
+  const relPath = normalizeWorkspacePath(filename)
+  if (!relPath) {
+    throw new Error(`Invalid artifact filename: ${filename}`)
+  }
+  const bytes = typeof data === 'string'
+    ? Buffer.from(data, 'utf8')
+    : Buffer.from(data)
+  if (bytes.byteLength <= 0) {
+    throw new Error(`Cannot publish empty file: ${relPath}`)
+  }
+  if (bytes.byteLength > SINGLE_ARTIFACT_FILE_MAX_BYTES) {
+    const mb = (bytes.byteLength / (1024 * 1024)).toFixed(2)
+    throw new Error(`File ${relPath} is ${mb} MB, exceeding the 23 MB single-file limit.`)
+  }
+  const store = await resolveBlobStore(context, options?.store)
+  if (!store) {
+    throw new Error('EdgeOne Blob storage is unavailable; cannot publish durable artifact.')
+  }
+  const now = options?.now ?? Date.now()
+  const totalBytes = bytes.byteLength
+
+  await withManifestLock(async () => {
+    const manifest = await loadManifest(store, now)
+    const preEnforcement = await enforceQuota(store, manifest, now, totalBytes)
+    const availableBytes = Math.max(0, preEnforcement.stats.artifactCapBytes - preEnforcement.stats.artifactsBytes)
+    if (totalBytes > availableBytes) {
+      if (preEnforcement.expiredArtifacts > 0 || preEnforcement.evictedSessions > 0 || preEnforcement.evictedArtifacts > 0) {
+        await saveManifest(store, manifest)
+      }
+      const needMb = (totalBytes / (1024 * 1024)).toFixed(2)
+      const availMb = (availableBytes / (1024 * 1024)).toFixed(2)
+      throw new Error(
+        `Artifact bundle (${needMb} MB) exceeds remaining artifact quota (${availMb} MB under the shared 300 MB limit).`,
+      )
+    }
+  })
+
+  const artifactId = generateArtifactId(now)
+  const contentType = options?.contentType || guessContentType(relPath)
+  const blobKey = `artifacts/${artifactId}/${relPath}`
+  await store.set(blobKey, toArrayBuffer(bytes), { cacheControl: 'private, max-age=300' })
+
+  const expiresAt = now + ARTIFACT_TTL_MS
+  const title = typeof options?.title === 'string' && options.title.trim()
+    ? options.title.trim().slice(0, 120)
+    : undefined
+  const uploadedFiles: ArtifactFileEntry[] = [{
+    relPath,
+    blobKey,
+    bytes: totalBytes,
+    contentType,
+  }]
+  const entryRecord: ArtifactManifestEntry = {
+    id: artifactId,
+    createdAt: now,
+    expiresAt,
+    totalBytes,
+    entry: relPath,
+    ...(title ? { title } : {}),
+    files: uploadedFiles,
+  }
+
+  const finalEnforcement = await withManifestLock(async () => {
+    const freshManifest = await loadManifest(store, now)
+    freshManifest.artifacts[artifactId] = entryRecord
+    const enforcement = await enforceQuota(store, freshManifest, now)
+    await saveManifest(store, freshManifest)
+    return enforcement
+  })
+
+  const origin = requestOrigin(context)
+  const indexPath = `/artifacts/${artifactId}/`
+  const primaryPath = `/artifacts/${artifactId}/${encodePathSegments(relPath)}`
+  const makeUrl = (p: string): string => (origin ? `${origin}${p}` : p)
+
+  return {
+    ok: true,
+    id: artifactId,
+    url: makeUrl(primaryPath),
+    indexUrl: makeUrl(indexPath),
+    path: primaryPath,
+    expiresAt: new Date(expiresAt).toISOString(),
+    ttlDays: 7,
+    totalBytes,
+    files: [{
+      path: relPath,
+      bytes: totalBytes,
+      contentType,
+      url: makeUrl(primaryPath),
+    }],
     quota: finalEnforcement.stats,
   }
 }

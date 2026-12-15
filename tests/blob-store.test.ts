@@ -517,3 +517,45 @@ test('fixed cross-device workspace conversation id is wired into prepared HTML a
     assert.doesNotMatch(content, /crypto\.randomUUID\(\)/)
   }
 })
+
+test('session-sync keeps fingerprints clean on saveManifest failure and local store rejects dot key', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-sync-err-'))
+  const home = join(root, 'home')
+  try {
+    const localStore = createLocalFileBlobStore(join(root, 'blob'))
+    await assert.rejects(localStore.get('.'), /Invalid local blob key/)
+
+    const sessDir = join(home, 'sessions', '--tmp-dsh--', 's1')
+    await mkdir(sessDir, { recursive: true })
+    await writeFile(join(sessDir, 'a.jsonl'), '{"ok":1}\n')
+
+    const objects = new Map<string, string | ArrayBuffer>()
+    let failManifestWrite = true
+    const flakyStore: BlobStoreLike = {
+      async get(key, opts = {}) {
+        const val = objects.get(key)
+        if (val === undefined) return null
+        if (opts.type === 'json') return typeof val === 'string' ? JSON.parse(val) : JSON.parse(Buffer.from(val).toString('utf8'))
+        return val
+      },
+      async set(key, value) { objects.set(key, value) },
+      async setJSON(key, value) {
+        if (failManifestWrite) throw new Error('Transient Blob failure')
+        objects.set(key, JSON.stringify(value))
+      },
+      async delete(key) { objects.delete(key) },
+      async list() { return { blobs: [], hasMore: false } },
+    }
+
+    const fps: SyncedFileFingerprint = new Map()
+    await assert.rejects(syncDshHomeToBlob({}, home, fps, { store: flakyStore }), /Transient Blob failure/)
+    assert.equal(fps.size, 0, 'fingerprints must not be recorded before saveManifest succeeds')
+
+    failManifestWrite = false
+    const retry = await syncDshHomeToBlob({}, home, fps, { store: flakyStore })
+    assert.equal(retry.uploadedSessions, 1)
+    assert.equal(fps.size, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

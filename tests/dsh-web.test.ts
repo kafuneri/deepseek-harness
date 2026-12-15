@@ -208,7 +208,9 @@ test('top-bar shell mounts persistent DSH iframe alongside toolbox UI panels wit
   ])
   assert.equal(rootIndex, sourceShell)
   assert.equal(publicIndex, sourceShell)
-  assert.match(rootIndex, /\/dsh\.html/)
+  assert.match(rootIndex, /data-src="\/dsh\.html"/)
+  assert.doesNotMatch(rootIndex, /<iframe id="pane-dsh"[^>]*(?<![\w-])src=/)
+  assert.match(rootIndex, /\/favicon\.svg/)
   assert.match(rootIndex, /\/toolbox-ui\/sandbox\.html/)
   assert.match(rootIndex, /\/toolbox-ui\/scrape\.html/)
   assert.match(rootIndex, /\/toolbox-ui\/convert\.html/)
@@ -218,6 +220,14 @@ test('top-bar shell mounts persistent DSH iframe alongside toolbox UI panels wit
   assert.match(rootIndex, /退出登录/)
   assert.doesNotMatch(rootIndex, /\b(?:alert|confirm)\s*\(/)
   assert.doesNotMatch(sharedJs, /\b(?:alert|confirm)\s*\(/)
+  assert.match(sharedJs, /登录状态已过期/)
+
+  const themePlugin = await readFile(
+    new URL('../public/plugins/@deepseek-ai/dsh-client-ui-theme/client.js', import.meta.url),
+    'utf8',
+  )
+  assert.match(themePlugin, /wb-theme/)
+  assert.match(themePlugin, /dsh-theme-changed/)
 
   const uiChecks = [
     ['sandbox.html', /\/toolbox\/sandbox/],

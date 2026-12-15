@@ -51,13 +51,26 @@ test('Gateway adapter maps enable_thinking to chat_template_kwargs for TeleAI ga
   })
 })
 
-test('Gateway adapter preserves top-level enable_thinking for non-TeleAI providers', () => {
+test('Gateway adapter preserves top-level enable_thinking for non-TeleAI providers while matching teleai/ prefix', () => {
   const input = {
     model: 'XingChenAGI/Xing4.1-Preview',
     messages: [{ role: 'user', content: 'hi' }],
     enable_thinking: false,
   }
   assert.deepEqual(normalizeGatewayRequest(input, 'https://api.siliconflow.cn/v1'), input)
+
+  assert.deepEqual(
+    normalizeGatewayRequest({
+      model: 'teleai/Xing4.1-Preview',
+      messages: [{ role: 'user', content: 'hi' }],
+      enable_thinking: false,
+    }, 'https://custom-proxy.example/v1'),
+    {
+      model: 'teleai/Xing4.1-Preview',
+      messages: [{ role: 'user', content: 'hi' }],
+      chat_template_kwargs: { enable_thinking: false },
+    },
+  )
 })
 
 test('isTeleAiGateway matches only teleai.com.cn hosts', () => {

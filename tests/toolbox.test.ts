@@ -3,10 +3,12 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { requestOrigin } from '../agents/_artifacts.ts'
+import { guessContentType, publishWorkspaceArtifacts, requestOrigin } from '../agents/_artifacts.ts'
 import { createLocalFileBlobStore, loadManifest, type BlobStoreLike } from '../agents/_blob-store.ts'
 import {
   extractReadableMarkdownFromHtml,
+  resolveAndValidatePublicUrl,
+  sanitizeFilename,
   validatePublicHttpUrl,
   writeBinaryToSandbox,
 } from '../agents/_toolbox.ts'
@@ -121,7 +123,7 @@ function createMockSandbox(opts: MockSandboxOptions = {}) {
           if (command.startsWith('find ') && command.includes("-printf '%s\\t%p\\n'")) {
             const pruneMarker = ' \\('
             const targetSegment = command.slice('find '.length, command.indexOf(pruneMarker))
-            const targets = splitArgsRespectingQuotes(targetSegment)
+            const targets = splitArgsRespectingQuotes(targetSegment).map(t => (t === '.' ? '.' : t.replace(/^\.\//, '')))
             const prefix = cwd ? `${cwd.replace(/\/+$/, '')}/` : ''
             const matchedLines: string[] = []
             for (const [absPath, buf] of files.entries()) {
@@ -173,6 +175,10 @@ test('validatePublicHttpUrl blocks private, loopback, numeric-IP and non-HTTP UR
   const validIp = validatePublicHttpUrl('http://8.8.8.8/dns')
   assert.equal(validIp.ok, true)
 
+  // Domains starting with fc/fd must NOT be treated as IPv6 ULA literals
+  assert.equal(validatePublicHttpUrl('https://fc2.com/video').ok, true)
+  assert.equal(validatePublicHttpUrl('https://fdroid.org/packages').ok, true)
+
   const blockedInputs = [
     '',
     'not a url',
@@ -187,7 +193,13 @@ test('validatePublicHttpUrl blocks private, loopback, numeric-IP and non-HTTP UR
     'http://169.254.169.254/latest/meta-data',
     'http://[::1]/local',
     'http://[fc00::1]/ula',
+    'http://[fd12:3456::1]/ula',
     'http://[fe80::1]/link',
+    'http://[fe9f::1]/link-cidr',
+    'http://[ff02::1]/multicast',
+    'http://[64:ff9b::192.0.2.1]/nat64',
+    'http://[::ffff:127.0.0.1]/v4mapped',
+    'http://[::ffff:7f00:1]/v4mapped-hex',
     'http://metadata.internal/token',
     'http://printer.local/',
     'http://2130706433/',
@@ -504,7 +516,7 @@ test('toolbox/convert handles presign-upload, tempKey lifecycle, text conversion
 
     const gsMock = createMockSandbox({
       onCustomShell(cwd, command, files) {
-        if (command.startsWith('gs -sDEVICE=pdfwrite')) {
+        if (command.startsWith('gs ') && command.includes('-sDEVICE=pdfwrite')) {
           files.set(`${cwd}/compressed.pdf`, Buffer.from('%PDF-1.4\nsmall\n'))
           return { exitCode: 0, stdout: '16\n', stderr: '' }
         }
@@ -655,4 +667,126 @@ test('scrape browser script embeds syntactically valid JS inside raw triple-quot
   const match = /page\.evaluate\(r"""([\s\S]*?)"""\)/.exec(capturedScript)
   assert.ok(match && match[1], 'Missing r""" page.evaluate payload')
   assert.doesNotThrow(() => new Function(`return (${match[1]})`))
+})
+
+test('hardening checks: DNS rebinding, redirect hop SSRF, entity bounds, find injection, AVIF MIME, and safe convert', async () => {
+  const rebindRes = await resolveAndValidatePublicUrl('https://rebind.example.com/', async () => [
+    { address: '127.0.0.1', family: 4 },
+  ])
+  assert.equal(rebindRes.ok, false)
+
+  assert.equal(sanitizeFilename('-delete'), 'delete')
+  assert.equal(guessContentType('photo.avif'), 'image/avif')
+
+  // Out-of-range numeric HTML entities must not throw RangeError
+  const entityHtml = '<html><head><title>Entity &#99999999; &#x110000; Test</title></head><body><p>Valid body</p></body></html>'
+  const parsedEntities = extractReadableMarkdownFromHtml(entityHtml, 'https://example.com/')
+  assert.match(parsedEntities.title, /^Entity\s+Test$/)
+
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-tb-hardening-'))
+  const originalFetch = globalThis.fetch
+  try {
+    const store = createLocalFileBlobStore(dir)
+    const now = 1_700_000_000_000
+
+    // find option injection in publishPaths is rejected
+    const mock = createMockSandbox()
+    await assert.rejects(
+      publishWorkspaceArtifacts({
+        env: {},
+        sandbox: mock.sandbox,
+      }, 'conv-safe', { path: '-delete' }, { store, now }),
+      /Invalid artifact path/,
+    )
+
+    // scrape blocks 302 redirect to loopback without following internal request, and auto+screenshot skips Tier 1 fetch
+    let fetchCalls = 0
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      fetchCalls += 1
+      const url = String(input)
+      if (url.includes('redir.example.com')) {
+        return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/latest/meta-data' } })
+      }
+      if (url.includes('static-save.example.com')) {
+        return new Response(
+          `<html><head><title>静态直存</title></head><body><p>${'完整静态正文内容。'.repeat(25)}</p></body></html>`,
+          { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+        )
+      }
+      throw new Error(`Unexpected fetch to ${url}`)
+    }) as typeof fetch
+
+    const redirRes = await handleScrapeRequest({
+      request: { method: 'POST', headers: { authorization: 'Bearer pw-test-user-only' }, body: { url: 'https://redir.example.com/', mode: 'fetch' } },
+      env: { ADMIN_PASSWORD: 'pw-test-user-only' },
+    }, { store, now, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }] })
+    assert.equal(redirRes.status, 400)
+    assert.equal((await redirRes.json()).error, 'blocked_redirect')
+    assert.equal(fetchCalls, 1)
+
+    // mode: fetch + saveArtifact: true saves report.md directly without Sandbox
+    const fetchSaveRes = await handleScrapeRequest({
+      request: {
+        method: 'POST',
+        headers: { authorization: 'Bearer pw-test-user-only', host: 'demo.edgeone.run' },
+        body: { url: 'https://static-save.example.com/', mode: 'fetch', saveArtifact: true },
+      },
+      env: { ADMIN_PASSWORD: 'pw-test-user-only' },
+    }, { store, now, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }] })
+    assert.equal(fetchSaveRes.status, 200)
+    const fetchSaveJson = await fetchSaveRes.json()
+    assert.equal(fetchSaveJson.sandboxUsed, false)
+    assert.equal(fetchSaveJson.artifact.files[0].path, 'report.md')
+
+    // mode: auto + screenshot: true skips Tier 1 fetch completely
+    const prevCalls = fetchCalls
+    const shotScrapeMock = createMockSandbox({
+      onPython(cwd, _sp, files) {
+        files.set(`${cwd}/screenshot.png`, Buffer.from('\x89PNG\r\n\x1a\nOK'))
+        return { exitCode: 0, stdout: '__SCRAPE__:{"title":"Shot","description":"","text":"ok","links":[],"finalUrl":"https://shot.example.com/"}\n', stderr: '' }
+      },
+    })
+    const autoShotRes = await handleScrapeRequest({
+      request: {
+        method: 'POST',
+        headers: { authorization: 'Bearer pw-test-user-only', host: 'demo.edgeone.run' },
+        body: { url: 'https://shot.example.com/', mode: 'auto', screenshot: true },
+      },
+      env: { ADMIN_PASSWORD: 'pw-test-user-only' },
+      sandbox: shotScrapeMock.sandbox,
+    }, { store, now, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }] })
+    assert.equal(autoShotRes.status, 200)
+    assert.equal(fetchCalls, prevCalls, 'auto+screenshot must not perform redundant Tier 1 fetch')
+
+    // convert uses runSandboxCommandSafe when commands.run throws and always kills sandbox
+    let convertKill = 0
+    const throwConvRes = await handleConvertRequest({
+      request: {
+        method: 'POST',
+        headers: { authorization: 'Bearer pw-test-user-only' },
+        body: { action: 'pdf_compress', filename: '-dNOSAFER.pdf', contentBase64: Buffer.from('%PDF-1.4\n').toString('base64') },
+      },
+      env: { ADMIN_PASSWORD: 'pw-test-user-only' },
+      sandbox: {
+        files: { makeDir: async () => {}, write: async () => {}, read: async () => '' },
+        commands: {
+          async run(cmd: string) {
+            if (cmd.startsWith('gs ')) {
+              throw Object.assign(new Error('exit status 1'), { stderr: 'gs syntax error' })
+            }
+            return { exitCode: 0, stdout: '', stderr: '' }
+          },
+        },
+        async kill() { convertKill += 1 },
+      },
+    }, { store, now })
+    assert.equal(throwConvRes.status, 500)
+    const throwConvJson = await throwConvRes.json()
+    assert.match(throwConvJson.message, /gs syntax error/)
+    assert.equal(throwConvJson.sandboxKilled, true)
+    assert.equal(convertKill, 1)
+  } finally {
+    globalThis.fetch = originalFetch
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

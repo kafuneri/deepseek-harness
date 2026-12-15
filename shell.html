@@ -4,6 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>EdgeOne Makers 个人全能工作台</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <style>
     :root {
       color-scheme: light dark;
@@ -32,7 +34,11 @@
         --card-footer: #1c222b;
       }
     }
+    :root[data-theme="light"] {
+      color-scheme: light;
+    }
     :root[data-theme="dark"] {
+      color-scheme: dark;
       --bar-bg: #131720;
       --bar-border: #262c38;
       --text: #e6edf3;
@@ -53,6 +59,10 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
       background: var(--bar-bg);
       color: var(--text);
+    }
+    body {
+      display: flex;
+      flex-direction: column;
     }
     .shell-bar {
       height: 42px;
@@ -123,7 +133,8 @@
     .shell-panes {
       position: relative;
       width: 100%;
-      height: calc(100vh - 42px);
+      flex: 1;
+      min-height: 0;
     }
     .shell-pane {
       width: 100%;
@@ -194,9 +205,11 @@
       <button class="shell-tab" type="button" data-pane="zhuque">朱雀检测</button>
     </nav>
     <div class="shell-actions">
-      <button class="shell-action" type="button" id="theme-btn" title="切换亮/暗主题">主题</button>
+      <button class="shell-action" type="button" id="theme-btn" title="切换亮/暗主题">
+        <span class="act-lbl">主题</span><span aria-hidden="true">◐</span>
+      </button>
       <a class="shell-action" href="/artifacts/" target="_blank" rel="noopener noreferrer" title="产物仓库">
-        <span>产物仓库</span>
+        <span class="act-lbl">产物仓库</span><span aria-hidden="true">📦</span>
       </a>
       <button class="shell-action" type="button" id="hibernate-btn" title="保存对话并销毁云端沙箱">
         <span class="act-lbl">休眠沙箱</span><span aria-hidden="true">⏾</span>
@@ -208,7 +221,7 @@
   </header>
 
   <main class="shell-panes">
-    <iframe id="pane-dsh" class="shell-pane active" src="/dsh.html" title="DeepSeek Harness"></iframe>
+    <iframe id="pane-dsh" class="shell-pane" data-src="/dsh.html" title="DeepSeek Harness"></iframe>
     <iframe id="pane-sandbox" class="shell-pane" data-src="/toolbox-ui/sandbox.html" title="脏活沙箱"></iframe>
     <iframe id="pane-scrape" class="shell-pane" data-src="/toolbox-ui/scrape.html" title="网页抓取"></iframe>
     <iframe id="pane-convert" class="shell-pane" data-src="/toolbox-ui/convert.html" title="文件转换"></iframe>
@@ -238,7 +251,12 @@
 
       const activatePane = (name, pushHash = true) => {
         const target = VALID_PANES.has(name) ? name : 'dsh';
-        tabs.forEach((btn) => btn.classList.toggle('active', btn.dataset.pane === target));
+        tabs.forEach((btn) => {
+          const isCurrent = btn.dataset.pane === target;
+          btn.classList.toggle('active', isCurrent);
+          if (isCurrent) btn.setAttribute('aria-current', 'page');
+          else btn.removeAttribute('aria-current');
+        });
         panes.forEach((frame) => {
           const isMatch = frame.id === `pane-${target}`;
           frame.classList.toggle('active', isMatch);
@@ -257,27 +275,60 @@
       window.addEventListener('hashchange', () => {
         activatePane(location.hash.replace(/^#/, ''), false);
       });
-      if (location.hash) {
-        activatePane(location.hash.replace(/^#/, ''), false);
-      }
+      activatePane(location.hash.replace(/^#/, '') || 'dsh', false);
 
-      const applyTheme = (theme) => {
+      const syncFrameTheme = (frame, theme) => {
+        try {
+          const doc = frame.contentDocument;
+          if (doc) {
+            if (theme === 'dark' || theme === 'light') doc.documentElement.setAttribute('data-theme', theme);
+            else doc.documentElement.removeAttribute('data-theme');
+          }
+          if (frame.id === 'pane-dsh' && frame.contentWindow && (theme === 'dark' || theme === 'light')) {
+            frame.contentWindow.postMessage({ type: 'wb-theme', theme }, location.origin);
+          }
+        } catch {
+          // Ignore unmounted or cross-origin frames
+        }
+      };
+
+      const applyTheme = (theme, syncFrames = true) => {
         if (theme === 'dark' || theme === 'light') {
           document.documentElement.setAttribute('data-theme', theme);
         } else {
           document.documentElement.removeAttribute('data-theme');
         }
-        for (const frame of panes) {
-          try {
-            const doc = frame.contentDocument;
-            if (!doc) continue;
-            if (theme === 'dark' || theme === 'light') doc.documentElement.setAttribute('data-theme', theme);
-            else doc.documentElement.removeAttribute('data-theme');
-          } catch {
-            // Ignore cross-origin / unmounted frame
+        if (!syncFrames) return;
+        for (const frame of panes) syncFrameTheme(frame, theme);
+      };
+
+      for (const frame of panes) {
+        frame.addEventListener('load', () => {
+          let stored = null;
+          try { stored = localStorage.getItem('wb-theme'); } catch {}
+          if (stored === 'dark' || stored === 'light') syncFrameTheme(frame, stored);
+        });
+      }
+
+      window.addEventListener('message', (e) => {
+        if (e.origin !== location.origin || !e.data || typeof e.data !== 'object') return;
+        if (e.data.type === 'dsh-theme-ready') {
+          let stored = null;
+          try { stored = localStorage.getItem('wb-theme'); } catch {}
+          if (stored === 'dark' || stored === 'light') {
+            syncFrameTheme(document.getElementById('pane-dsh'), stored);
+          }
+        } else if (e.data.type === 'dsh-theme-changed') {
+          const scheme = e.data.scheme;
+          if (scheme === 'dark' || scheme === 'light') {
+            try { localStorage.setItem('wb-theme', scheme); } catch {}
+            document.documentElement.setAttribute('data-theme', scheme);
+            for (const frame of panes) {
+              if (frame.id !== 'pane-dsh') syncFrameTheme(frame, scheme);
+            }
           }
         }
-      };
+      });
 
       try {
         applyTheme(localStorage.getItem('wb-theme'));
@@ -341,6 +392,19 @@
             },
             body: JSON.stringify({ conversation_id: convId, kill_sandbox: true }),
           });
+          if (res.status === 401) {
+            errEl.textContent = '登录状态已过期，即将跳转登录页…';
+            errEl.hidden = false;
+            setTimeout(() => location.replace('/_auth/login'), 600);
+            return;
+          }
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (ct.includes('text/html')) {
+            errEl.textContent = '登录状态已过期，即将跳转登录页…';
+            errEl.hidden = false;
+            setTimeout(() => location.replace('/_auth/login'), 600);
+            return;
+          }
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           location.replace('/_auth/hibernated');
         } catch (err) {

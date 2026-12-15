@@ -77,13 +77,16 @@ export function apply(ctx) {
   })
 }
 
-export function makersMcpPermissionSource() {
+export function makersMcpPermissionSource(defaultPermission = DEFAULT_MAKERS_PERMISSION) {
+  const effectiveDefault = isMakersPermissionMode(defaultPermission)
+    ? defaultPermission
+    : DEFAULT_MAKERS_PERMISSION
   const declarations = [
     `export const name = ${JSON.stringify(name)}`,
     `export const inject = ${JSON.stringify(inject)}`,
     `export const MCP_SERVER_NAME = ${JSON.stringify(MCP_SERVER_NAME)}`,
     'export const MCP_TOOL_PREFIX = `mcp__${MCP_SERVER_NAME}__`',
-    `export const DEFAULT_MAKERS_PERMISSION = ${JSON.stringify(DEFAULT_MAKERS_PERMISSION)}`,
+    `export const DEFAULT_MAKERS_PERMISSION = ${JSON.stringify(effectiveDefault)}`,
     `export const ALL_MAKERS_TOOLS = Object.freeze(${JSON.stringify(ALL_MAKERS_TOOLS)})`,
     `const AUTO_ALLOW = Object.freeze(${JSON.stringify(AUTO_ALLOW)})`,
   ]

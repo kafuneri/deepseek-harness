@@ -8,6 +8,7 @@ import {
   middleware,
   resolveSessionSecret,
   signSessionJwt,
+  verifySessionJwt,
 } from '../middleware.js'
 
 function makeContext(url: string, options: {
@@ -346,6 +347,7 @@ test('/api/artifact route handles browser login fallback and injects makers-conv
   assert.deepEqual(missingConvCtx.lastNextInit, {
     request: {
       headers: {
+        'x-public-origin': 'https://example.com',
         'makers-conversation-id': DEFAULT_ARTIFACT_CONVERSATION_ID,
       },
     },
@@ -355,13 +357,20 @@ test('/api/artifact route handles browser login fallback and injects makers-conv
     headers: {
       cookie: `${COOKIE_NAME}=${jwt}`,
       'makers-conversation-id': 'custom-conv-123',
+      'x-public-origin': 'https://evil-spoof.example',
     },
     env,
   })
   const customConvRes = await middleware(customConvCtx)
   assert.equal(customConvRes.status, 200)
   assert.equal(customConvCtx.nextCalled, true)
-  assert.equal(customConvCtx.lastNextInit, undefined)
+  assert.deepEqual(customConvCtx.lastNextInit, {
+    request: {
+      headers: {
+        'x-public-origin': 'https://example.com',
+      },
+    },
+  })
 })
 
 test('hibernated page enforces auth and /stop injects makers-conversation-id when missing', async () => {
@@ -395,10 +404,40 @@ test('hibernated page enforces auth and /stop injects makers-conversation-id whe
   assert.deepEqual(stopCtx.lastNextInit, {
     request: {
       headers: {
+        'x-public-origin': 'https://example.com',
         'makers-conversation-id': DEFAULT_ARTIFACT_CONVERSATION_ID,
       },
     },
   })
+
+  // /api/* and /rpc/* overwrite spoofed x-public-origin with real edge origin
+  for (const agentPath of ['/api/session.list', '/rpc/workspace.create']) {
+    const spoofCtx = makeContext(`https://example.com${agentPath}`, {
+      method: 'POST',
+      headers: {
+        cookie: `${COOKIE_NAME}=${jwt}`,
+        'x-public-origin': 'https://attacker.example',
+      },
+      env,
+    })
+    const spoofRes = await middleware(spoofCtx)
+    assert.equal(spoofRes.status, 200)
+    assert.deepEqual(spoofCtx.lastNextInit, {
+      request: {
+        headers: {
+          'x-public-origin': 'https://example.com',
+        },
+      },
+    })
+  }
+
+  // Malformed base64url JWT signature fails cleanly with malformed signature
+  const headerPart = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')
+  const payloadPart = Buffer.from(JSON.stringify({ sub: 'admin', exp: 9999999999 })).toString('base64url')
+  await assert.rejects(
+    verifySessionJwt(`${headerPart}.${payloadPart}.!invalid!`, secret),
+    /malformed signature/,
+  )
 })
 
 test('middleware protects shell HTML, /dsh.html, /toolbox-ui/* and isolates /toolbox/* conversation IDs', async () => {

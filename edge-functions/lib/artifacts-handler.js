@@ -195,13 +195,16 @@ async function verifySessionJwt(token, secret, nowSec) {
     utf8ToBytes(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
-    ['sign', 'verify'],
+    ['verify'],
   );
-  const expected = new Uint8Array(
-    await crypto.subtle.sign('HMAC', key, utf8ToBytes(`${headerB64}.${payloadB64}`)),
-  );
-  const actual = b64urlToBytes(sigB64);
-  if (!timingSafeEqual(expected, actual)) throw new Error('signature mismatch');
+  let actual;
+  try {
+    actual = b64urlToBytes(sigB64);
+  } catch {
+    throw new Error('malformed signature');
+  }
+  const ok = await crypto.subtle.verify('HMAC', key, actual, utf8ToBytes(`${headerB64}.${payloadB64}`));
+  if (!ok) throw new Error('signature mismatch');
 
   let payload;
   try {
@@ -266,6 +269,14 @@ export async function isArtifactRequestAuthenticated(request, env, nowMs = Date.
     }
   }
   return false;
+}
+
+export function redactErrorDetail(raw) {
+  return String(raw || '')
+    .replace(/Bearer\s+\S+/gi, 'Bearer <redacted>')
+    .replace(/https?:\/\/\S+/gi, '<url>')
+    .trim()
+    .slice(0, 300);
 }
 
 export function jsonResponse(data, status = 200) {
@@ -425,14 +436,29 @@ function parseByteRange(rangeHeader, totalLength) {
   return { start, end };
 }
 
-async function serveBlobFile(store, artifactId, fileEntry, relPath, request, method, download) {
+function contentSecurityPolicyForMime(contentType, download) {
+  if (download) return null;
+  const mime = String(contentType || '').split(';')[0].trim().toLowerCase();
+  if (mime === 'image/svg+xml') {
+    return "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+  }
+  if (mime === 'text/html' || mime === 'application/xhtml+xml') {
+    return "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'";
+  }
+  return null;
+}
+
+async function serveBlobFile(store, fileEntry, relPath, request, method, download) {
   const fileSize = Math.max(0, Number(fileEntry.bytes) || 0);
   const supportsRange = fileSize > 0 && fileSize <= EDGE_RANGE_MAX_BYTES;
+  const csp = contentSecurityPolicyForMime(fileEntry.contentType, download);
   const headers = {
     'Content-Type': fileEntry.contentType || 'application/octet-stream',
     'Accept-Ranges': supportsRange ? 'bytes' : 'none',
     'Cache-Control': 'private, max-age=300',
     'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    ...(csp ? { 'Content-Security-Policy': csp } : {}),
   };
   if (download) {
     headers['Content-Disposition'] = buildAttachmentDisposition(relPath);
@@ -787,6 +813,9 @@ function renderBundleIndexHtml(entry, now) {
     </li>`;
   }).join('');
 
+  const expMs = Number(entry.expiresAt);
+  const expText = Number.isFinite(expMs) ? new Date(expMs).toISOString() : '未知';
+
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -800,7 +829,7 @@ function renderBundleIndexHtml(entry, now) {
     <div class="top">
       <div>
         <h1>${escapeHtml(entry.title || entry.id)} <span class="pill">剩余 ${formatRemainingTtl(entry.expiresAt, now)}</span></h1>
-        <div class="muted" style="margin-top:4px">共 ${files.length} 个文件 · 总大小 ${formatBytes(entry.totalBytes)} · 过期时间 ${escapeHtml(new Date(entry.expiresAt).toISOString())}</div>
+        <div class="muted" style="margin-top:4px">共 ${files.length} 个文件 · 总大小 ${formatBytes(entry.totalBytes)} · 过期时间 ${escapeHtml(expText)}</div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <a class="btn" href="/artifacts/">所有产物</a>
@@ -854,7 +883,7 @@ export async function handleArtifactsRequest(context, getBlobStore, now = Date.n
       store = await getBlobStore();
     } catch (error) {
       return jsonResponse(
-        { error: 'blob_unavailable', message: error instanceof Error ? error.message : String(error) },
+        { error: 'blob_unavailable', message: redactErrorDetail(error instanceof Error ? error.message : String(error)) || 'Blob store unavailable' },
         502,
       );
     }
@@ -867,18 +896,38 @@ export async function handleArtifactsRequest(context, getBlobStore, now = Date.n
         if (url.searchParams.get('expired') !== '1') {
           return jsonResponse({ error: 'method_not_allowed' }, 405);
         }
-        let purged = 0;
-        for (const [id, entry] of Object.entries(manifest.artifacts)) {
-          if (!entry || Number(entry.expiresAt) <= now) {
-            const files = Array.isArray(entry?.files) ? entry.files : [];
-            await Promise.allSettled(files.map(file => store.delete(file.blobKey)));
-            delete manifest.artifacts[id];
-            purged += 1;
+        const expiredIds = [];
+        const keysToDelete = [];
+        for (const [id, item] of Object.entries(manifest.artifacts)) {
+          if (!item || !(Number(item.expiresAt) > now)) {
+            expiredIds.push(id);
+            const itemFiles = Array.isArray(item?.files) ? item.files : [];
+            for (const file of itemFiles) {
+              if (file?.blobKey) keysToDelete.push(file.blobKey);
+            }
           }
         }
-        if (purged > 0) {
-          manifest.updatedAt = now;
-          await store.setJSON(MANIFEST_KEY, manifest, { cacheControl: 'no-store' });
+        if (keysToDelete.length > 0) {
+          await Promise.allSettled(keysToDelete.map(key => store.delete(key)));
+        }
+        let purged = 0;
+        if (expiredIds.length > 0) {
+          const freshManifest = normalizeManifestForRead(
+            await store.get(MANIFEST_KEY, { type: 'json', consistency: 'strong' }),
+          );
+          for (const id of expiredIds) {
+            const freshItem = freshManifest.artifacts[id];
+            if (!freshItem || !(Number(freshItem.expiresAt) > now)) {
+              if (id in freshManifest.artifacts) {
+                delete freshManifest.artifacts[id];
+                purged += 1;
+              }
+            }
+          }
+          if (purged > 0) {
+            freshManifest.updatedAt = now;
+            await store.setJSON(MANIFEST_KEY, freshManifest, { cacheControl: 'no-store' });
+          }
         }
         return jsonResponse({ ok: true, purged }, 200);
       }
@@ -930,9 +979,12 @@ export async function handleArtifactsRequest(context, getBlobStore, now = Date.n
     if (route.kind === 'bundle' && method === 'DELETE') {
       const files = Array.isArray(entry.files) ? entry.files : [];
       await Promise.allSettled(files.map(file => store.delete(file.blobKey)));
-      delete manifest.artifacts[route.id];
-      manifest.updatedAt = now;
-      await store.setJSON(MANIFEST_KEY, manifest, { cacheControl: 'no-store' });
+      const freshManifest = normalizeManifestForRead(
+        await store.get(MANIFEST_KEY, { type: 'json', consistency: 'strong' }),
+      );
+      delete freshManifest.artifacts[route.id];
+      freshManifest.updatedAt = now;
+      await store.setJSON(MANIFEST_KEY, freshManifest, { cacheControl: 'no-store' });
       return jsonResponse({ ok: true, id: route.id }, 200);
     }
 
@@ -940,7 +992,7 @@ export async function handleArtifactsRequest(context, getBlobStore, now = Date.n
       return jsonResponse({ error: 'method_not_allowed' }, 405);
     }
 
-    if (Number(entry.expiresAt) <= now) {
+    if (!(Number(entry.expiresAt) > now)) {
       return jsonResponse({ error: 'not_found', message: 'Artifact expired' }, 404);
     }
 
@@ -950,7 +1002,7 @@ export async function handleArtifactsRequest(context, getBlobStore, now = Date.n
     if (route.kind === 'bundle') {
       const indexFile = files.find(f => f.relPath === 'index.html');
       if (indexFile) {
-        return serveBlobFile(store, route.id, indexFile, 'index.html', request, method, download);
+        return serveBlobFile(store, indexFile, 'index.html', request, method, download);
       }
       const html = renderBundleIndexHtml(entry, now);
       return new Response(method === 'HEAD' ? null : html, {
@@ -966,10 +1018,9 @@ export async function handleArtifactsRequest(context, getBlobStore, now = Date.n
     if (!targetFile) {
       return jsonResponse({ error: 'not_found', message: 'File not found in artifact bundle' }, 404);
     }
-    return serveBlobFile(store, route.id, targetFile, route.relPath, request, method, download);
+    return serveBlobFile(store, targetFile, route.relPath, request, method, download);
   } catch (error) {
-    const rawMsg = error instanceof Error ? error.message : String(error);
-    const detail = rawMsg.replace(/https?:\/\/\S+/gi, '<url>').slice(0, 300) || 'Unknown error';
+    const detail = redactErrorDetail(error instanceof Error ? error.message : String(error)) || 'Unknown error';
     return jsonResponse({ error: 'artifact_handler_error', detail }, 500);
   }
 }

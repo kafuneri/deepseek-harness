@@ -242,7 +242,7 @@ export function createLocalFileBlobStore(rootDir: string): BlobStoreLike {
     const cleaned = String(key).replace(/^\/+/, '')
     if (!cleaned || cleaned.includes('\0')) throw new Error(`Invalid local blob key: ${key}`)
     const full = resolve(base, cleaned)
-    if (!full.startsWith(base + sep) && full !== base) {
+    if (!full.startsWith(base + sep)) {
       throw new Error(`Invalid local blob key: ${key}`)
     }
     return full
@@ -398,42 +398,50 @@ export async function enforceQuota(
   let evictedArtifacts = 0
   const reserve = nonNegInt(reserveArtifactBytes)
 
+  const keysToDelete: string[] = []
+
   // 1. Purge all expired artifacts (> 7 days).
   for (const [id, entry] of Object.entries(manifest.artifacts)) {
     if (entry.expiresAt <= now) {
-      await deleteKeys(store, entry.files.map(file => file.blobKey))
+      for (const file of entry.files) keysToDelete.push(file.blobKey)
       delete manifest.artifacts[id]
       expiredArtifacts += 1
     }
   }
 
   // 2. Cap sessions + state at 200 MB using LRU eviction on sessions.
-  let stats = computeQuotaStats(manifest)
-  if (stats.sessionsTotalBytes > SESSIONS_SOFT_QUOTA_BYTES) {
+  const stats = computeQuotaStats(manifest)
+  let sessionsTotalBytes = stats.sessionsTotalBytes
+  let artifactsBytes = stats.artifactsBytes
+  let artifactCapBytes = stats.artifactCapBytes
+
+  if (sessionsTotalBytes > SESSIONS_SOFT_QUOTA_BYTES) {
     const oldestSessions = Object.entries(manifest.sessions)
       .sort((left, right) => left[1].updatedAt - right[1].updatedAt)
     for (const [key, entry] of oldestSessions) {
-      if (stats.sessionsTotalBytes <= SESSIONS_SOFT_QUOTA_BYTES) break
-      await deleteKeys(store, [entry.blobKey])
+      if (sessionsTotalBytes <= SESSIONS_SOFT_QUOTA_BYTES) break
+      keysToDelete.push(entry.blobKey)
       delete manifest.sessions[key]
       evictedSessions += 1
-      stats = computeQuotaStats(manifest)
+      sessionsTotalBytes = Math.max(0, sessionsTotalBytes - nonNegInt(entry.bytes))
     }
+    artifactCapBytes = Math.max(0, TOTAL_SOFT_QUOTA_BYTES - sessionsTotalBytes)
   }
 
   // 3. Recompute dynamic artifact budget (300 MB - sessionsTotalBytes) and FIFO-evict artifacts.
-  stats = computeQuotaStats(manifest)
-  if (stats.artifactsBytes + reserve > stats.artifactCapBytes) {
+  if (artifactsBytes + reserve > artifactCapBytes) {
     const oldestArtifacts = Object.entries(manifest.artifacts)
       .sort((left, right) => left[1].createdAt - right[1].createdAt)
     for (const [id, entry] of oldestArtifacts) {
-      if (stats.artifactsBytes + reserve <= stats.artifactCapBytes) break
-      await deleteKeys(store, entry.files.map(file => file.blobKey))
+      if (artifactsBytes + reserve <= artifactCapBytes) break
+      for (const file of entry.files) keysToDelete.push(file.blobKey)
       delete manifest.artifacts[id]
       evictedArtifacts += 1
-      stats = computeQuotaStats(manifest)
+      artifactsBytes = Math.max(0, artifactsBytes - nonNegInt(entry.totalBytes))
     }
   }
+
+  await deleteKeys(store, keysToDelete)
 
   manifest.updatedAt = now
   return {

@@ -195,7 +195,12 @@ print("Python:", sys.version.split()[0], platform.machine())</textarea>
 
       const run = async (overrideMode) => {
         const execMode = overrideMode || mode;
-        const convId = document.getElementById('conv-id').value.trim();
+        const convIdEl = document.getElementById('conv-id');
+        const convId = convIdEl.value.trim();
+        if (execMode === 'kill' && !convId) {
+          window.TB.showToast('请先输入调试会话 ID（或勾起保留沙箱后执行一次自动填充）', 'error');
+          return;
+        }
         const timeout = Number(document.getElementById('timeout').value) || 60;
         const keepAlive = document.getElementById('keep-alive').checked;
         const payload = { mode: execMode, timeout, keepAlive };
@@ -206,7 +211,8 @@ print("Python:", sys.version.split()[0], platform.machine())</textarea>
           payload.code = document.getElementById('py-code').value;
         } else if (execMode === 'screenshot') {
           payload.url = document.getElementById('shot-url').value.trim();
-          payload.waitMs = Number(document.getElementById('shot-wait').value) || 1200;
+          const rawWait = document.getElementById('shot-wait').value;
+          payload.waitMs = rawWait === '' ? 1200 : Number(rawWait);
           payload.fullPage = document.getElementById('shot-full').checked;
           payload.viewportWidth = Number(document.getElementById('shot-vw').value) || 1280;
           payload.viewportHeight = Number(document.getElementById('shot-vh').value) || 800;
@@ -234,12 +240,16 @@ print("Python:", sys.version.split()[0], platform.machine())</textarea>
           });
           resultCard.classList.remove('hidden');
           resultErr.classList.add('hidden');
+          if (!data.sandboxKilled && data.conversationId && !convId) {
+            convIdEl.value = data.conversationId;
+          }
           const pills = [
             `<span class="pill ${data.ok ? 'ok' : 'danger'}">${data.ok ? '成功' : '失败'}</span>`,
             `<span class="pill">${window.TB.escapeHtml(data.mode)}</span>`,
             data.durationMs !== undefined ? `<span class="pill">${data.durationMs} ms</span>` : '',
             data.exitCode !== undefined ? `<span class="pill">exit ${data.exitCode}</span>` : '',
             `<span class="pill ${data.sandboxKilled ? 'accent' : 'warn'}">${data.sandboxKilled ? '沙箱已自动销毁' : '沙箱保留中'}</span>`,
+            !data.sandboxKilled && data.conversationId ? `<span class="pill">会话 ${window.TB.escapeHtml(data.conversationId)}</span>` : '',
           ].filter(Boolean);
           resultPills.innerHTML = pills.join('');
 
@@ -255,8 +265,12 @@ print("Python:", sys.version.split()[0], platform.machine())</textarea>
           } else {
             stderrWrap.classList.add('hidden');
           }
-          if (data.publishError) {
-            resultErr.textContent = '产物发布失败: ' + data.publishError;
+          const extraErrors = [
+            data.publishError ? `产物发布失败: ${data.publishError}` : '',
+            data.killError ? `沙箱清理提示: ${data.killError}` : '',
+          ].filter(Boolean);
+          if (extraErrors.length > 0) {
+            resultErr.textContent = extraErrors.join('；');
             resultErr.classList.remove('hidden');
           }
           window.TB.renderArtifact(artifactBox, data.artifact);

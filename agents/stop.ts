@@ -29,8 +29,20 @@ export async function onRequestPost(context: any): Promise<Response> {
   }
 
   const killSandbox = body.kill_sandbox === true || body.killSandbox === true
-  const webAborted = await stopDshWebSidecar(conversationId)
-  const platformResult = await context.utils?.abortActiveRun?.(conversationId)
+  let webAborted = false
+  try {
+    webAborted = await stopDshWebSidecar(conversationId)
+  } catch (error) {
+    console.warn('[stop] stopDshWebSidecar failed:', error)
+  }
+
+  let aborted = false
+  try {
+    const platformResult = await context.utils?.abortActiveRun?.(conversationId)
+    aborted = platformResult?.aborted === true
+  } catch (error) {
+    console.warn('[stop] abortActiveRun failed:', error)
+  }
 
   let sandboxKilled = false
   let sandboxKillError: string | undefined
@@ -48,7 +60,7 @@ export async function onRequestPost(context: any): Promise<Response> {
     ok: true,
     conversation_id: conversationId,
     web_aborted: webAborted,
-    aborted: platformResult?.aborted === true,
+    aborted,
     sandbox_killed: sandboxKilled,
     ...(sandboxKillError ? { sandbox_kill_error: sandboxKillError } : {}),
   }, {
